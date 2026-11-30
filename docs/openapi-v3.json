@@ -2150,7 +2150,7 @@
             }
           },
           "500": {
-            "description": "Erro interno ao buscar subcategorias",
+            "description": "Erro interno ao buscar subcategorias (sem detalhe do Typesense)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2539,7 +2539,7 @@
             }
           },
           "500": {
-            "description": "Erro interno ao buscar serviços",
+            "description": "Erro interno ao buscar serviços (sem detalhe do Typesense)",
             "content": {
               "application/json": {
                 "schema": {
