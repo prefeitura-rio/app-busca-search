@@ -3,8 +3,11 @@ package services
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/prefeitura-rio/app-busca-search/internal/models"
@@ -93,6 +96,12 @@ func (scs *SubcategoryService) GetServicesBySubcategory(ctx context.Context, req
 	}
 
 	result, err := scs.client.Collection(CollectionName).Documents().Search(ctx, searchParams)
+	if isMissingSubcategoryField(err) {
+		// Collection sem o campo sub_categoria (schema v3 não aplicado): nenhum serviço está
+		// indexado por subcategoria, então a lista é vazia.
+		log.Printf("[GetServicesBySubcategory] campo sub_categoria ausente no schema de %s (schema v3 não aplicado?): respondendo lista vazia", CollectionName)
+		result, err = &api.SearchResult{}, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("erro ao buscar serviços da subcategoria: %w", err)
 	}
@@ -140,6 +149,18 @@ func subcategoryServicesFilterBy(category, subcategory string) string {
 	return fmt.Sprintf("sub_categoria:=`%s` && %s", filterValue(subcategory), publishedOnlyFilter)
 }
 
+// isMissingSubcategoryField diz se o Typesense recusou a busca porque o campo sub_categoria não
+// existe no schema da collection (facet_by ou filter_by), como antes da migração para o schema v3.
+func isMissingSubcategoryField(err error) bool {
+	var httpErr *typesense.HTTPError
+	if !errors.As(err, &httpErr) || httpErr.Status < 400 || httpErr.Status >= 500 {
+		return false
+	}
+	body := string(httpErr.Body)
+	return strings.Contains(body, "Could not find a facet field named `sub_categoria`") ||
+		strings.Contains(body, "Could not find a filter field named `sub_categoria`")
+}
+
 // fetchSubcategoriesWithFacets busca subcategorias usando facet search do Typesense
 func (scs *SubcategoryService) fetchSubcategoriesWithFacets(ctx context.Context, category string) ([]*models.Subcategory, error) {
 	filterBy := subcategoriesFilterBy(category)
@@ -154,6 +175,11 @@ func (scs *SubcategoryService) fetchSubcategoriesWithFacets(ctx context.Context,
 	}
 
 	result, err := scs.client.Collection(CollectionName).Documents().Search(ctx, searchParams)
+	if isMissingSubcategoryField(err) {
+		// Collection sem o campo sub_categoria (schema v3 não aplicado): não há subcategorias.
+		log.Printf("[GetSubcategories] campo sub_categoria ausente no schema de %s (schema v3 não aplicado?): respondendo lista vazia", CollectionName)
+		return []*models.Subcategory{}, nil
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"log"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -37,7 +38,7 @@ func NewSubcategoryHandler(subcategoryService *services.SubcategoryService) *Sub
 // @Param include_empty query bool false "Incluir subcategorias sem serviços publicados" default(false)
 // @Success 200 {object} models.SubcategoryResponse "Lista de subcategorias com metadados"
 // @Failure 400 {object} map[string]string "Parâmetros inválidos (sort_by ou order)"
-// @Failure 500 {object} map[string]string "Erro interno ao buscar subcategorias"
+// @Failure 500 {object} map[string]string "Erro interno ao buscar subcategorias (sem detalhe do Typesense)"
 // @Router /api/v1/categories/{category}/subcategories [get]
 func (h *SubcategoryHandler) GetSubcategories(c *gin.Context) {
 	// Parse path parameter
@@ -84,10 +85,8 @@ func (h *SubcategoryHandler) GetSubcategories(c *gin.Context) {
 	// Executar busca de subcategorias
 	result, err := h.subcategoryService.GetSubcategories(c.Request.Context(), req)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error":   "Erro ao buscar subcategorias",
-			"details": err.Error(),
-		})
+		log.Printf("[GetSubcategories] erro ao buscar subcategorias da categoria %q: %v", category, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao buscar subcategorias"})
 		return
 	}
 
@@ -111,7 +110,7 @@ func (h *SubcategoryHandler) GetSubcategories(c *gin.Context) {
 // @Param per_page query int false "Quantidade de serviços por página (máximo: 100)" minimum(1) maximum(100) default(10)
 // @Success 200 {object} models.SubcategoryServicesResponse "Lista de serviços da subcategoria com metadados"
 // @Failure 400 {object} map[string]string "Parâmetros inválidos (page ou per_page)"
-// @Failure 500 {object} map[string]string "Erro interno ao buscar serviços"
+// @Failure 500 {object} map[string]string "Erro interno ao buscar serviços (sem detalhe do Typesense)"
 // @Router /api/v1/subcategories/{subcategory}/services [get]
 func (h *SubcategoryHandler) GetServicesBySubcategory(c *gin.Context) {
 	// Parse path parameter
@@ -153,10 +152,8 @@ func (h *SubcategoryHandler) GetServicesBySubcategory(c *gin.Context) {
 	// Executar busca de serviços
 	result, err := h.subcategoryService.GetServicesBySubcategory(c.Request.Context(), req)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error":   "Erro ao buscar serviços da subcategoria",
-			"details": err.Error(),
-		})
+		log.Printf("[GetServicesBySubcategory] erro ao buscar serviços da subcategoria %q: %v", subcategory, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao buscar serviços da subcategoria"})
 		return
 	}
 
