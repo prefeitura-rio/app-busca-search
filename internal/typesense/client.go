@@ -1178,6 +1178,19 @@ func (c *Client) UpdatePrefRioService(ctx context.Context, id string, service *m
 
 // UpdatePrefRioServiceWithVersion atualiza um serviço e captura a nova versão
 func (c *Client) UpdatePrefRioServiceWithVersion(ctx context.Context, id string, service *models.PrefRioService, userName, userCPF, changeReason string) (*models.PrefRioService, error) {
+	return c.updatePrefRioServiceWithVersion(ctx, id, service, userName, userCPF, changeReason, 0)
+}
+
+// RollbackPrefRioServiceWithVersion grava o serviço restaurado e captura a versão marcada como
+// rollback para rollbackToVersion.
+func (c *Client) RollbackPrefRioServiceWithVersion(ctx context.Context, id string, service *models.PrefRioService, userName, userCPF, changeReason string, rollbackToVersion int64) (*models.PrefRioService, error) {
+	if rollbackToVersion <= 0 {
+		return nil, fmt.Errorf("versão alvo do rollback inválida: %d", rollbackToVersion)
+	}
+	return c.updatePrefRioServiceWithVersion(ctx, id, service, userName, userCPF, changeReason, rollbackToVersion)
+}
+
+func (c *Client) updatePrefRioServiceWithVersion(ctx context.Context, id string, service *models.PrefRioService, userName, userCPF, changeReason string, rollbackToVersion int64) (*models.PrefRioService, error) {
 	collectionName := "prefrio_services_base"
 
 	// Verifica se o documento existe
@@ -1251,15 +1264,27 @@ func (c *Client) UpdatePrefRioServiceWithVersion(ctx context.Context, id string,
 	if changeReason == "" {
 		changeReason = "Atualização do serviço"
 	}
-	_, err = c.versionService.CaptureVersion(
-		ctx,
-		&updatedService,
-		"update",
-		userName,
-		userCPF,
-		changeReason,
-		previousVersion,
-	)
+	if rollbackToVersion > 0 {
+		_, err = c.versionService.CaptureRollbackVersion(
+			ctx,
+			&updatedService,
+			userName,
+			userCPF,
+			changeReason,
+			previousVersion,
+			rollbackToVersion,
+		)
+	} else {
+		_, err = c.versionService.CaptureVersion(
+			ctx,
+			&updatedService,
+			"update",
+			userName,
+			userCPF,
+			changeReason,
+			previousVersion,
+		)
+	}
 	if err != nil {
 		log.Printf("Aviso: erro ao capturar nova versão: %v", err)
 		// Não falha a atualização se a versão falhar

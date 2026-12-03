@@ -179,7 +179,7 @@ func (h *VersionHandler) CompareServiceVersions(c *gin.Context) {
 
 // RollbackService godoc
 // @Summary Realiza rollback de um serviço para uma versão anterior
-// @Description Cria uma nova versão que restaura o estado de uma versão anterior (git-revert style)
+// @Description Cria uma nova versão que restaura o conteúdo de uma versão anterior (git-revert style), marcada com is_rollback, rollback_to_version e change_type "rollback". slug, slug_history e created_at do serviço são preservados.
 // @Tags versions
 // @Accept json
 // @Produce json
@@ -229,46 +229,34 @@ func (h *VersionHandler) RollbackService(c *gin.Context) {
 		return
 	}
 
-	// Cria o serviço com os dados da versão alvo
-	rolledBackService := &models.PrefRioService{
-		ID:                    serviceID,
-		NomeServico:           targetVersion.NomeServico,
-		OrgaoGestor:           targetVersion.OrgaoGestor,
-		Resumo:                targetVersion.Resumo,
-		TempoAtendimento:      targetVersion.TempoAtendimento,
-		CustoServico:          targetVersion.CustoServico,
-		ResultadoSolicitacao:  targetVersion.ResultadoSolicitacao,
-		DescricaoCompleta:     targetVersion.DescricaoCompleta,
-		Autor:                 targetVersion.Autor,
-		DocumentosNecessarios: targetVersion.DocumentosNecessarios,
-		InstrucoesSolicitante: targetVersion.InstrucoesSolicitante,
-		CanaisDigitais:        targetVersion.CanaisDigitais,
-		CanaisPresenciais:     targetVersion.CanaisPresenciais,
-		ServicoNaoCobre:       targetVersion.ServicoNaoCobre,
-		LegislacaoRelacionada: targetVersion.LegislacaoRelacionada,
-		TemaGeral:             targetVersion.TemaGeral,
-		PublicoEspecifico:     targetVersion.PublicoEspecifico,
-		FixarDestaque:         targetVersion.FixarDestaque,
-		AwaitingApproval:      targetVersion.AwaitingApproval,
-		PublishedAt:           targetVersion.PublishedAt,
-		IsFree:                targetVersion.IsFree,
-		Status:                targetVersion.Status,
-		SearchContent:         targetVersion.SearchContent,
+	// Parte do serviço atual: o que não está no snapshot da versão (slug, slug_history,
+	// created_at, buttons, agents, extra_fields, sub_categoria) não é desfeito pelo rollback.
+	existingService, err := h.typesenseClient.GetPrefRioService(ctx, serviceID)
+	if err != nil {
+		if errors.Is(err, typesense.ErrServiceNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Serviço não encontrado"})
+			return
+		}
+		log.Printf("[RollbackService] erro ao buscar o serviço %s: %v", serviceID, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao buscar serviço"})
+		return
 	}
 
-	// Atualiza o serviço com os dados do rollback
+	rolledBackService := applyVersionContent(existingService, targetVersion)
+
 	changeReason := request.ChangeReason
 	if changeReason == "" {
 		changeReason = "Rollback para versão " + strconv.FormatInt(request.ToVersion, 10)
 	}
 
-	updatedService, err := h.typesenseClient.UpdatePrefRioServiceWithVersion(
+	updatedService, err := h.typesenseClient.RollbackPrefRioServiceWithVersion(
 		ctx,
 		serviceID,
 		rolledBackService,
 		middlewares.GetUserName(c),
 		middlewares.GetUserCPF(c),
 		changeReason,
+		targetVersion.VersionNumber,
 	)
 	if err != nil {
 		log.Printf("[RollbackService] erro ao realizar rollback do serviço %s para a versão %d: %v", serviceID, request.ToVersion, err)
@@ -276,14 +264,38 @@ func (h *VersionHandler) RollbackService(c *gin.Context) {
 		return
 	}
 
-	// Marca a nova versão como rollback
-	// Nota: Isso seria feito no versionService.CaptureVersion, mas precisamos atualizar
-	// para suportar o flag is_rollback. Por enquanto, retornamos sucesso.
-
 	c.JSON(http.StatusOK, gin.H{
 		"message":          "Rollback realizado com sucesso",
 		"rolled_back_to":   request.ToVersion,
 		"previous_version": currentVersion.VersionNumber,
 		"service":          updatedService,
 	})
+}
+
+// applyVersionContent devolve uma cópia de current com os campos de conteúdo do snapshot version.
+func applyVersionContent(current *models.PrefRioService, version *models.ServiceVersion) *models.PrefRioService {
+	restored := *current
+	restored.NomeServico = version.NomeServico
+	restored.OrgaoGestor = version.OrgaoGestor
+	restored.Resumo = version.Resumo
+	restored.TempoAtendimento = version.TempoAtendimento
+	restored.CustoServico = version.CustoServico
+	restored.ResultadoSolicitacao = version.ResultadoSolicitacao
+	restored.DescricaoCompleta = version.DescricaoCompleta
+	restored.Autor = version.Autor
+	restored.DocumentosNecessarios = version.DocumentosNecessarios
+	restored.InstrucoesSolicitante = version.InstrucoesSolicitante
+	restored.CanaisDigitais = version.CanaisDigitais
+	restored.CanaisPresenciais = version.CanaisPresenciais
+	restored.ServicoNaoCobre = version.ServicoNaoCobre
+	restored.LegislacaoRelacionada = version.LegislacaoRelacionada
+	restored.TemaGeral = version.TemaGeral
+	restored.PublicoEspecifico = version.PublicoEspecifico
+	restored.FixarDestaque = version.FixarDestaque
+	restored.AwaitingApproval = version.AwaitingApproval
+	restored.PublishedAt = version.PublishedAt
+	restored.IsFree = version.IsFree
+	restored.Status = version.Status
+	restored.SearchContent = version.SearchContent
+	return &restored
 }

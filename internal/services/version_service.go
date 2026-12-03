@@ -42,6 +42,37 @@ func (vs *VersionService) CaptureVersion(
 	changeReason string,
 	previousVersion *models.ServiceVersion,
 ) (*models.ServiceVersion, error) {
+	return vs.captureVersion(ctx, service, changeType, createdBy, createdByCPF, changeReason, previousVersion, 0)
+}
+
+// CaptureRollbackVersion captura a versão criada por um rollback: change_type "rollback",
+// is_rollback true e rollback_to_version com a versão restaurada.
+func (vs *VersionService) CaptureRollbackVersion(
+	ctx context.Context,
+	service *models.PrefRioService,
+	createdBy string,
+	createdByCPF string,
+	changeReason string,
+	previousVersion *models.ServiceVersion,
+	rollbackToVersion int64,
+) (*models.ServiceVersion, error) {
+	if rollbackToVersion <= 0 {
+		return nil, fmt.Errorf("versão alvo do rollback inválida: %d", rollbackToVersion)
+	}
+	return vs.captureVersion(ctx, service, "rollback", createdBy, createdByCPF, changeReason, previousVersion, rollbackToVersion)
+}
+
+// captureVersion grava o snapshot da versão; rollbackToVersion > 0 marca a versão como rollback.
+func (vs *VersionService) captureVersion(
+	ctx context.Context,
+	service *models.PrefRioService,
+	changeType string,
+	createdBy string,
+	createdByCPF string,
+	changeReason string,
+	previousVersion *models.ServiceVersion,
+	rollbackToVersion int64,
+) (*models.ServiceVersion, error) {
 	log.Printf("[CaptureVersion] Iniciando para serviceID=%s, changeType=%s, createdBy='%s', comCPF=%t",
 		service.ID, changeType, createdBy, createdByCPF != "")
 
@@ -72,7 +103,8 @@ func (vs *VersionService) CaptureVersion(
 		ChangeType:            changeType,
 		ChangeReason:          changeReason,
 		PreviousVersion:       previousVersionNumber,
-		IsRollback:            false,
+		IsRollback:            rollbackToVersion > 0,
+		RollbackToVersion:     rollbackToVersion,
 		NomeServico:           service.NomeServico,
 		OrgaoGestor:           service.OrgaoGestor,
 		Resumo:                service.Resumo,
