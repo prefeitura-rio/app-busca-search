@@ -2173,13 +2173,15 @@ func (c *Client) ListTombamentos(ctx context.Context, page, perPage int, filters
 	return response, nil
 }
 
-// GetTombamentoByOldServiceID busca um tombamento pelo ID do serviço antigo
+// GetTombamentoByOldServiceID busca um tombamento pelo ID do serviço antigo. A busca que volta vazia
+// devolve um erro que satisfaz errors.Is(err, ErrTombamentoNotFound); qualquer falha do Typesense
+// ou da decodificação do resultado é erro interno.
 func (c *Client) GetTombamentoByOldServiceID(ctx context.Context, origem, idServicoAntigo string) (*models.Tombamento, error) {
 	collectionName := "tombamentos_overlay"
 
 	// Garante que a collection existe
 	if err := c.EnsureTombamentosCollectionExists(); err != nil {
-		return nil, fmt.Errorf("erro ao verificar/criar collection: %v", err)
+		return nil, fmt.Errorf("erro ao verificar/criar collection: %w", err)
 	}
 
 	// Constrói filtro por origem e id_servico_antigo
@@ -2194,36 +2196,24 @@ func (c *Client) GetTombamentoByOldServiceID(ctx context.Context, origem, idServ
 
 	searchResult, err := c.client.Collection(collectionName).Documents().Search(ctx, searchParams)
 	if err != nil {
-		return nil, fmt.Errorf("erro ao buscar tombamento: %v", err)
+		return nil, fmt.Errorf("erro ao buscar tombamento: %w", err)
 	}
 
-	// Converte resultado
-	var resultMap map[string]interface{}
-	jsonData, err := json.Marshal(searchResult)
+	if searchResult == nil || searchResult.Hits == nil || len(*searchResult.Hits) == 0 || (*searchResult.Hits)[0].Document == nil {
+		return nil, fmt.Errorf("%w: origem=%s id_servico_antigo=%s", ErrTombamentoNotFound, origem, idServicoAntigo)
+	}
+
+	docBytes, err := json.Marshal(*(*searchResult.Hits)[0].Document)
 	if err != nil {
-		return nil, fmt.Errorf("erro ao serializar resultado: %v", err)
+		return nil, fmt.Errorf("erro ao serializar tombamento: %w", err)
 	}
 
-	if err := json.Unmarshal(jsonData, &resultMap); err != nil {
-		return nil, fmt.Errorf("erro ao deserializar resultado: %v", err)
+	var tombamento models.Tombamento
+	if err := json.Unmarshal(docBytes, &tombamento); err != nil {
+		return nil, fmt.Errorf("erro ao deserializar tombamento: %w", err)
 	}
 
-	// Verifica se encontrou algum resultado
-	if found, ok := resultMap["found"].(float64); ok && found > 0 {
-		if hits, ok := resultMap["hits"].([]interface{}); ok && len(hits) > 0 {
-			if hitMap, ok := hits[0].(map[string]interface{}); ok {
-				if document, ok := hitMap["document"].(map[string]interface{}); ok {
-					docBytes, _ := json.Marshal(document)
-					var tombamento models.Tombamento
-					if err := json.Unmarshal(docBytes, &tombamento); err == nil {
-						return &tombamento, nil
-					}
-				}
-			}
-		}
-	}
-
-	return nil, fmt.Errorf("tombamento não encontrado para origem=%s e id_servico_antigo=%s", origem, idServicoAntigo)
+	return &tombamento, nil
 }
 
 // isLegacyCollectionTombado verifica se um documento de collection legada foi tombado

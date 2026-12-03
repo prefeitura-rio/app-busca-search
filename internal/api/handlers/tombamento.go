@@ -58,17 +58,27 @@ func (h *TombamentoHandler) CreateTombamento(c *gin.Context) {
 	// Verifica se o serviço novo existe na prefrio_services_base
 	_, err := h.typesenseClient.GetPrefRioService(ctx, request.IDServicoNovo)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Serviço novo não encontrado na collection prefrio_services_base"})
+		if errors.Is(err, typesense.ErrServiceNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Serviço novo não encontrado na collection prefrio_services_base"})
+			return
+		}
+		log.Printf("[CreateTombamento] erro ao buscar serviço novo %s: %v", request.IDServicoNovo, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao verificar serviço novo"})
 		return
 	}
 
-	// Verifica se já existe um tombamento para este serviço antigo
-	existingTombamento, _ := h.typesenseClient.GetTombamentoByOldServiceID(ctx, request.Origem, request.IDServicoAntigo)
-	if existingTombamento != nil {
+	// Verifica se já existe um tombamento para este serviço antigo; sem conseguir verificar, não cria
+	existingTombamento, err := h.typesenseClient.GetTombamentoByOldServiceID(ctx, request.Origem, request.IDServicoAntigo)
+	if err == nil {
 		c.JSON(http.StatusConflict, gin.H{
 			"error":                "Já existe um tombamento para este serviço antigo",
 			"tombamento_existente": existingTombamento,
 		})
+		return
+	}
+	if !errors.Is(err, typesense.ErrTombamentoNotFound) {
+		log.Printf("[CreateTombamento] erro ao verificar tombamento existente (origem=%s, id_servico_antigo=%s): %v", request.Origem, request.IDServicoAntigo, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao verificar tombamento existente"})
 		return
 	}
 
@@ -313,7 +323,12 @@ func (h *TombamentoHandler) GetTombamentoByOldService(c *gin.Context) {
 	ctx := context.Background()
 	tombamento, err := h.typesenseClient.GetTombamentoByOldServiceID(ctx, origem, idServicoAntigo)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Tombamento não encontrado"})
+		if errors.Is(err, typesense.ErrTombamentoNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Tombamento não encontrado"})
+			return
+		}
+		log.Printf("[GetTombamentoByOldService] erro ao buscar tombamento (origem=%s, id_servico_antigo=%s): %v", origem, idServicoAntigo, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao buscar tombamento"})
 		return
 	}
 
