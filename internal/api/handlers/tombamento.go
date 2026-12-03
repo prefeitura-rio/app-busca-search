@@ -228,7 +228,12 @@ func (h *TombamentoHandler) UpdateTombamento(c *gin.Context) {
 	// Verifica se o serviço novo existe na prefrio_services_base
 	_, err = h.typesenseClient.GetPrefRioService(ctx, request.IDServicoNovo)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Serviço novo não encontrado na collection prefrio_services_base"})
+		if errors.Is(err, typesense.ErrServiceNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Serviço novo não encontrado na collection prefrio_services_base"})
+			return
+		}
+		log.Printf("[UpdateTombamento] erro ao buscar serviço novo %s: %v", request.IDServicoNovo, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao verificar serviço novo"})
 		return
 	}
 
