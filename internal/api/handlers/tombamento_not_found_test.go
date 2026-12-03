@@ -15,8 +15,7 @@ import (
 	internalts "github.com/prefeitura-rio/app-busca-search/internal/typesense"
 )
 
-// Mensagem que o Typesense falso devolve nos erros: nunca pode chegar ao cliente da API.
-const tombamentoFakeTypesenseLeak = "detalhe-interno-do-typesense"
+// tombamentoFakeTypesenseLeak é declarada em tombamento_read_after_create_test.go (mesmo pacote).
 
 // Tombamento e serviço que existem no Typesense falso.
 const (
@@ -24,11 +23,11 @@ const (
 	tombamentoServiceID  = "svc-novo"
 )
 
-// newTombamentoFakeTypesense responde como o Typesense às rotas de tombamento: a collection
+// newTombamentoLookupFakeTypesense responde como o Typesense às rotas de tombamento: a collection
 // tombamentos_overlay existe, tombamentoExistingID é o único tombamento e tombamentoServiceID o
 // único serviço. Documento inexistente responde 404 como o Typesense real. Com failAll, toda
 // requisição responde 503, como um Typesense fora.
-func newTombamentoFakeTypesense(t *testing.T, failAll bool) *httptest.Server {
+func newTombamentoLookupFakeTypesense(t *testing.T, failAll bool) *httptest.Server {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -72,12 +71,12 @@ func newTombamentoFakeTypesense(t *testing.T, failAll bool) *httptest.Server {
 	return server
 }
 
-// tombamentoRouter monta as rotas de tombamento por id como em routes.go, sem middleware,
+// tombamentoLookupRouter monta as rotas de tombamento por id como em routes.go, sem middleware,
 // apontando para o Typesense falso.
-func tombamentoRouter(t *testing.T, failAll bool) *gin.Engine {
+func tombamentoLookupRouter(t *testing.T, failAll bool) *gin.Engine {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
-	server := newTombamentoFakeTypesense(t, failAll)
+	server := newTombamentoLookupFakeTypesense(t, failAll)
 	u, err := url.Parse(server.URL)
 	if err != nil {
 		t.Fatalf("URL do Typesense falso: %v", err)
@@ -98,8 +97,8 @@ func tombamentoRouter(t *testing.T, failAll bool) *gin.Engine {
 	return r
 }
 
-// assertTombamentoError confere o status e a mensagem genérica, e que o corpo não leva o erro interno.
-func assertTombamentoError(t *testing.T, w *httptest.ResponseRecorder, wantCode int, wantError string) {
+// assertTombamentoLookupError confere o status e a mensagem genérica, e que o corpo não leva o erro interno.
+func assertTombamentoLookupError(t *testing.T, w *httptest.ResponseRecorder, wantCode int, wantError string) {
 	t.Helper()
 	body, _ := io.ReadAll(w.Body)
 	if w.Code != wantCode {
@@ -183,20 +182,20 @@ func TestTombamentoByIDNotFoundAndInternalErrors(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := tombamentoRouter(t, tt.failAll)
+			r := tombamentoLookupRouter(t, tt.failAll)
 			req := httptest.NewRequest(tt.method, tt.path, bytes.NewBufferString(tt.body))
 			if tt.body != "" {
 				req.Header.Set("Content-Type", "application/json")
 			}
 			w := httptest.NewRecorder()
 			r.ServeHTTP(w, req)
-			assertTombamentoError(t, w, tt.wantCode, tt.wantError)
+			assertTombamentoLookupError(t, w, tt.wantCode, tt.wantError)
 		})
 	}
 }
 
 func TestTombamentoByIDExistingStillWorks(t *testing.T) {
-	r := tombamentoRouter(t, false)
+	r := tombamentoLookupRouter(t, false)
 	path := "/api/v1/admin/tombamentos/" + tombamentoExistingID
 
 	w := httptest.NewRecorder()

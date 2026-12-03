@@ -112,8 +112,7 @@ func (h *TombamentoHandler) GetTombamento(c *gin.Context) {
 	}
 
 	// Busca o tombamento
-	ctx := context.Background()
-	tombamento, err := h.typesenseClient.GetTombamento(ctx, tombamentoID)
+	tombamento, err := h.typesenseClient.GetTombamento(c.Request.Context(), tombamentoID)
 	if err != nil {
 		respondTombamentoLookupError(c, "GetTombamento", tombamentoID, err)
 		return
