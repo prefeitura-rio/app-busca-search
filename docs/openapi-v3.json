@@ -926,7 +926,7 @@
     },
     "/api/v1/admin/services/{id}/rollback": {
       "post": {
-        "description": "Cria uma nova versão que restaura o estado de uma versão anterior (git-revert style)",
+        "description": "Cria uma nova versão que restaura o conteúdo de uma versão anterior (git-revert style), marcada com is_rollback, rollback_to_version e change_type \"rollback\". slug, slug_history e created_at do serviço são preservados.",
         "tags": [
           "versions"
         ],
