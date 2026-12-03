@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"context"
+	"errors"
+	"log"
 	"net/http"
 	"strconv"
 
@@ -109,10 +111,14 @@ func (h *TombamentoHandler) GetTombamento(c *gin.Context) {
 	}
 
 	// Busca o tombamento
-	ctx := context.Background()
-	tombamento, err := h.typesenseClient.GetTombamento(ctx, tombamentoID)
+	tombamento, err := h.typesenseClient.GetTombamento(c.Request.Context(), tombamentoID)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Tombamento não encontrado"})
+		if errors.Is(err, typesense.ErrTombamentoNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Tombamento não encontrado"})
+			return
+		}
+		log.Printf("[GetTombamento] erro ao buscar tombamento %s: %v", tombamentoID, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao buscar tombamento"})
 		return
 	}
 

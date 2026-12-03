@@ -1927,18 +1927,62 @@ func (c *Client) CreateTombamento(ctx context.Context, tombamento *models.Tombam
 	return &createdTombamento, nil
 }
 
-// GetTombamento busca um tombamento específico por ID
-func (c *Client) GetTombamento(ctx context.Context, id string) (*models.Tombamento, error) {
+// ErrTombamentoNotFound indica que o tombamento não existe na collection tombamentos_overlay.
+var ErrTombamentoNotFound = errors.New("tombamento não encontrado")
+
+// tombamentoReadRetryDelays são as esperas entre as releituras por id de um tombamento que o
+// Typesense respondeu 404 (~2,5 s no total). O Typesense roda em várias réplicas (Raft) atrás de um
+// único endereço: a leitura pode cair numa seguidora que ainda não aplicou a escrita que o líder já
+// confirmou, e o tombamento recém-criado some por 1 a 2 s (DEV-951). O Typesense não oferece
+// leitura no líder, então o 404 se relê até a réplica alcançar a escrita.
+var tombamentoReadRetryDelays = []time.Duration{
+	100 * time.Millisecond,
+	200 * time.Millisecond,
+	300 * time.Millisecond,
+	400 * time.Millisecond,
+	500 * time.Millisecond,
+	1000 * time.Millisecond,
+}
+
+// retrieveTombamento lê o documento por id, relendo só o 404 (réplica atrasada) conforme
+// tombamentoReadRetryDelays. Esgotadas as releituras, devolve ErrTombamentoNotFound; qualquer
+// outra falha do Typesense volta na hora, sem releitura.
+func (c *Client) retrieveTombamento(ctx context.Context, id string) (map[string]interface{}, error) {
 	collectionName := "tombamentos_overlay"
 
+	for attempt := 0; ; attempt++ {
+		result, err := c.client.Collection(collectionName).Document(id).Retrieve(ctx)
+		if err == nil {
+			return result, nil
+		}
+		if !isTypesenseNotFound(err) {
+			return nil, fmt.Errorf("erro ao buscar tombamento %s: %w", id, err)
+		}
+		if attempt >= len(tombamentoReadRetryDelays) {
+			return nil, fmt.Errorf("%w: %s: %w", ErrTombamentoNotFound, id, err)
+		}
+
+		timer := time.NewTimer(tombamentoReadRetryDelays[attempt])
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, fmt.Errorf("erro ao buscar tombamento %s: %w", id, ctx.Err())
+		case <-timer.C:
+		}
+	}
+}
+
+// GetTombamento busca um tombamento específico por ID. Tombamento inexistente devolve um erro que
+// satisfaz errors.Is(err, ErrTombamentoNotFound).
+func (c *Client) GetTombamento(ctx context.Context, id string) (*models.Tombamento, error) {
 	// Garante que a collection existe
 	if err := c.EnsureTombamentosCollectionExists(); err != nil {
 		return nil, fmt.Errorf("erro ao verificar/criar collection: %v", err)
 	}
 
-	result, err := c.client.Collection(collectionName).Document(id).Retrieve(ctx)
+	result, err := c.retrieveTombamento(ctx, id)
 	if err != nil {
-		return nil, fmt.Errorf("tombamento não encontrado: %v", err)
+		return nil, err
 	}
 
 	// Converte o resultado para o struct
