@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -458,11 +459,16 @@ func (h *AdminHandler) PublishService(c *gin.Context) {
 		return
 	}
 
-	// Busca o serviço existente
+	// Busca o serviço existente; só o serviço inexistente é 404
 	ctx := context.Background()
 	service, err := h.typesenseClient.GetPrefRioService(ctx, serviceID)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Serviço não encontrado"})
+		if errors.Is(err, typesense.ErrServiceNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Serviço não encontrado"})
+			return
+		}
+		log.Printf("[PublishService] erro ao buscar serviço %s: %v", serviceID, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao buscar serviço"})
 		return
 	}
 
@@ -477,13 +483,18 @@ func (h *AdminHandler) PublishService(c *gin.Context) {
 			return
 		}
 
-		// Verifica se já existe tombamento
-		existingTombamento, _ := h.typesenseClient.GetTombamentoByOldServiceID(ctx, origem, idServicoAntigo)
-		if existingTombamento != nil {
+		// Verifica se já existe tombamento; sem conseguir verificar, não cria
+		existingTombamento, err := h.typesenseClient.GetTombamentoByOldServiceID(ctx, origem, idServicoAntigo)
+		if err == nil {
 			c.JSON(http.StatusConflict, gin.H{
 				"error":                "Já existe um tombamento para este serviço antigo",
 				"tombamento_existente": existingTombamento,
 			})
+			return
+		}
+		if !errors.Is(err, typesense.ErrTombamentoNotFound) {
+			log.Printf("[PublishService] erro ao verificar tombamento existente (origem=%s, id_servico_antigo=%s): %v", origem, idServicoAntigo, err)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao verificar tombamento existente"})
 			return
 		}
 
@@ -498,7 +509,8 @@ func (h *AdminHandler) PublishService(c *gin.Context) {
 
 		_, err = h.typesenseClient.CreateTombamento(ctx, tombamento)
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao criar tombamento: " + err.Error()})
+			log.Printf("[PublishService] erro ao criar tombamento para o serviço %s: %v", serviceID, err)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao criar tombamento"})
 			return
 		}
 	}
