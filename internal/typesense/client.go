@@ -39,6 +39,18 @@ func isTypesenseNotFound(err error) bool {
 	return errors.As(err, &httpErr) && httpErr.Status == http.StatusNotFound
 }
 
+// ErrTombamentoNotFound indica que o tombamento não existe na collection tombamentos_overlay.
+var ErrTombamentoNotFound = errors.New("tombamento não encontrado")
+
+// retrieveTombamentoErr traduz o erro da leitura de um tombamento por id: o 404 do Typesense vira
+// ErrTombamentoNotFound; qualquer outra falha segue como erro interno.
+func retrieveTombamentoErr(id string, err error) error {
+	if isTypesenseNotFound(err) {
+		return fmt.Errorf("%w: %s: %w", ErrTombamentoNotFound, id, err)
+	}
+	return fmt.Errorf("erro ao buscar tombamento %s: %w", id, err)
+}
+
 func NewClient(cfg *config.Config) *Client {
 	// Validate gateway configuration
 	if cfg.GatewayBaseURL == "" {
@@ -1952,9 +1964,6 @@ func (c *Client) CreateTombamento(ctx context.Context, tombamento *models.Tombam
 	return &createdTombamento, nil
 }
 
-// ErrTombamentoNotFound indica que o tombamento não existe na collection tombamentos_overlay.
-var ErrTombamentoNotFound = errors.New("tombamento não encontrado")
-
 // tombamentoReadRetryDelays são as esperas entre as releituras por id de um tombamento que o
 // Typesense respondeu 404 (~2,5 s no total). O Typesense roda em várias réplicas (Raft) atrás de um
 // único endereço: a leitura pode cair numa seguidora que ainda não aplicou a escrita que o líder já
@@ -2031,7 +2040,7 @@ func (c *Client) UpdateTombamento(ctx context.Context, id string, tombamento *mo
 	// Verifica se o documento existe
 	_, err := c.client.Collection(collectionName).Document(id).Retrieve(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("tombamento não encontrado: %v", err)
+		return nil, retrieveTombamentoErr(id, err)
 	}
 
 	// Define o ID
@@ -2046,7 +2055,10 @@ func (c *Client) UpdateTombamento(ctx context.Context, id string, tombamento *mo
 	// Atualiza o documento
 	result, err := c.client.Collection(collectionName).Document(id).Update(ctx, tombamentoMap, &api.DocumentIndexParameters{})
 	if err != nil {
-		return nil, fmt.Errorf("erro ao atualizar tombamento: %v", err)
+		if isTypesenseNotFound(err) {
+			return nil, fmt.Errorf("%w: %s: %w", ErrTombamentoNotFound, id, err)
+		}
+		return nil, fmt.Errorf("erro ao atualizar tombamento: %w", err)
 	}
 
 	// Converte o resultado de volta para o struct
@@ -2070,13 +2082,16 @@ func (c *Client) DeleteTombamento(ctx context.Context, id string) error {
 	// Verifica se o documento existe
 	_, err := c.client.Collection(collectionName).Document(id).Retrieve(ctx)
 	if err != nil {
-		return fmt.Errorf("tombamento não encontrado: %v", err)
+		return retrieveTombamentoErr(id, err)
 	}
 
-	// Deleta o documento
+	// Deleta o documento; removido entre a leitura e a exclusão também é "não encontrado"
 	_, err = c.client.Collection(collectionName).Document(id).Delete(ctx)
 	if err != nil {
-		return fmt.Errorf("erro ao deletar tombamento: %v", err)
+		if isTypesenseNotFound(err) {
+			return fmt.Errorf("%w: %s: %w", ErrTombamentoNotFound, id, err)
+		}
+		return fmt.Errorf("erro ao deletar tombamento: %w", err)
 	}
 
 	return nil

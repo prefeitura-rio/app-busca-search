@@ -94,7 +94,8 @@ func (h *TombamentoHandler) CreateTombamento(c *gin.Context) {
 	// Cria o tombamento
 	createdTombamento, err := h.typesenseClient.CreateTombamento(ctx, tombamento)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao criar tombamento: " + err.Error()})
+		log.Printf("[CreateTombamento] erro ao criar tombamento: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao criar tombamento"})
 		return
 	}
 
@@ -123,12 +124,7 @@ func (h *TombamentoHandler) GetTombamento(c *gin.Context) {
 	// Busca o tombamento
 	tombamento, err := h.typesenseClient.GetTombamento(c.Request.Context(), tombamentoID)
 	if err != nil {
-		if errors.Is(err, typesense.ErrTombamentoNotFound) {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Tombamento não encontrado"})
-			return
-		}
-		log.Printf("[GetTombamento] erro ao buscar tombamento %s: %v", tombamentoID, err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao buscar tombamento"})
+		respondTombamentoLookupError(c, "GetTombamento", tombamentoID, err)
 		return
 	}
 
@@ -179,7 +175,8 @@ func (h *TombamentoHandler) ListTombamentos(c *gin.Context) {
 	ctx := context.Background()
 	response, err := h.typesenseClient.ListTombamentos(ctx, page, perPage, filters)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao listar tombamentos: " + err.Error()})
+		log.Printf("[ListTombamentos] erro ao listar tombamentos: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao listar tombamentos"})
 		return
 	}
 
@@ -224,7 +221,7 @@ func (h *TombamentoHandler) UpdateTombamento(c *gin.Context) {
 	// Busca o tombamento existente para preservar dados
 	existingTombamento, err := h.typesenseClient.GetTombamento(ctx, tombamentoID)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Tombamento não encontrado"})
+		respondTombamentoLookupError(c, "UpdateTombamento", tombamentoID, err)
 		return
 	}
 
@@ -249,7 +246,12 @@ func (h *TombamentoHandler) UpdateTombamento(c *gin.Context) {
 	// Atualiza o tombamento
 	updatedTombamento, err := h.typesenseClient.UpdateTombamento(ctx, tombamentoID, tombamento)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao atualizar tombamento: " + err.Error()})
+		if errors.Is(err, typesense.ErrTombamentoNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Tombamento não encontrado"})
+			return
+		}
+		log.Printf("[UpdateTombamento] erro ao atualizar tombamento %s: %v", tombamentoID, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao atualizar tombamento"})
 		return
 	}
 
@@ -280,15 +282,27 @@ func (h *TombamentoHandler) DeleteTombamento(c *gin.Context) {
 	ctx := context.Background()
 	err := h.typesenseClient.DeleteTombamento(ctx, tombamentoID)
 	if err != nil {
-		if err.Error() == "tombamento não encontrado" {
+		if errors.Is(err, typesense.ErrTombamentoNotFound) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Tombamento não encontrado"})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao deletar tombamento: " + err.Error()})
+		log.Printf("[DeleteTombamento] erro ao deletar tombamento %s: %v", tombamentoID, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao deletar tombamento"})
 		return
 	}
 
 	c.Status(http.StatusNoContent)
+}
+
+// respondTombamentoLookupError responde a falha da leitura de um tombamento por id: 404 quando ele
+// não existe e 500 genérico nas demais falhas, sem levar o erro do Typesense ao cliente.
+func respondTombamentoLookupError(c *gin.Context, op, tombamentoID string, err error) {
+	if errors.Is(err, typesense.ErrTombamentoNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Tombamento não encontrado"})
+		return
+	}
+	log.Printf("[%s] erro ao buscar tombamento %s: %v", op, tombamentoID, err)
+	c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao buscar tombamento"})
 }
 
 // GetTombamentoByOldService godoc
