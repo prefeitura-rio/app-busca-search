@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -97,7 +98,8 @@ func (h *AdminHandler) CreateService(c *gin.Context) {
 		middlewares.GetUserCPF(c),
 	)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao criar serviço: " + err.Error()})
+		log.Printf("[CreateService] erro ao criar serviço %s: %v", serviceID, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao criar serviço"})
 		return
 	}
 
@@ -139,11 +141,16 @@ func (h *AdminHandler) UpdateService(c *gin.Context) {
 
 	// Nota: Validação de permissões será feita externamente à API
 
-	// Busca o serviço existente para preservar created_at
+	// Busca o serviço existente para preservar created_at; só o serviço inexistente é 404
 	ctx := context.Background()
 	existingService, err := h.typesenseClient.GetPrefRioService(ctx, serviceID)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Serviço não encontrado"})
+		if errors.Is(err, typesense.ErrServiceNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Serviço não encontrado"})
+			return
+		}
+		log.Printf("[UpdateService] erro ao buscar serviço %s: %v", serviceID, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao buscar serviço"})
 		return
 	}
 
@@ -200,7 +207,12 @@ func (h *AdminHandler) UpdateService(c *gin.Context) {
 		"", // reason vazio = usa default
 	)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao atualizar serviço: " + err.Error()})
+		if errors.Is(err, typesense.ErrServiceNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Serviço não encontrado"})
+			return
+		}
+		log.Printf("[UpdateService] erro ao atualizar serviço %s: %v", serviceID, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao atualizar serviço"})
 		return
 	}
 
@@ -236,11 +248,12 @@ func (h *AdminHandler) DeleteService(c *gin.Context) {
 		middlewares.GetUserCPF(c),
 	)
 	if err != nil {
-		if err.Error() == "serviço não encontrado" {
+		if errors.Is(err, typesense.ErrServiceNotFound) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Serviço não encontrado"})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao deletar serviço: " + err.Error()})
+		log.Printf("[DeleteService] erro ao deletar serviço %s: %v", serviceID, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao deletar serviço"})
 		return
 	}
 
@@ -266,11 +279,16 @@ func (h *AdminHandler) GetService(c *gin.Context) {
 		return
 	}
 
-	// Busca o serviço
+	// Busca o serviço; só o serviço inexistente é 404
 	ctx := context.Background()
 	service, err := h.typesenseClient.GetPrefRioService(ctx, serviceID)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Serviço não encontrado"})
+		if errors.Is(err, typesense.ErrServiceNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Serviço não encontrado"})
+			return
+		}
+		log.Printf("[GetService] erro ao buscar serviço %s: %v", serviceID, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao buscar serviço"})
 		return
 	}
 
@@ -517,7 +535,12 @@ func (h *AdminHandler) PublishService(c *gin.Context) {
 		"Publicação do serviço",
 	)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao publicar serviço: " + err.Error()})
+		if errors.Is(err, typesense.ErrServiceNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Serviço não encontrado"})
+			return
+		}
+		log.Printf("[PublishService] erro ao publicar serviço %s: %v", serviceID, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao publicar serviço"})
 		return
 	}
 
@@ -544,11 +567,16 @@ func (h *AdminHandler) UnpublishService(c *gin.Context) {
 		return
 	}
 
-	// Busca o serviço existente
+	// Busca o serviço existente; só o serviço inexistente é 404
 	ctx := context.Background()
 	service, err := h.typesenseClient.GetPrefRioService(ctx, serviceID)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Serviço não encontrado"})
+		if errors.Is(err, typesense.ErrServiceNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Serviço não encontrado"})
+			return
+		}
+		log.Printf("[UnpublishService] erro ao buscar serviço %s: %v", serviceID, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao buscar serviço"})
 		return
 	}
 
@@ -566,7 +594,12 @@ func (h *AdminHandler) UnpublishService(c *gin.Context) {
 		"Despublicação do serviço",
 	)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao despublicar serviço: " + err.Error()})
+		if errors.Is(err, typesense.ErrServiceNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Serviço não encontrado"})
+			return
+		}
+		log.Printf("[UnpublishService] erro ao despublicar serviço %s: %v", serviceID, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao despublicar serviço"})
 		return
 	}
 

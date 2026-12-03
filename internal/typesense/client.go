@@ -1205,10 +1205,13 @@ func (c *Client) RollbackPrefRioServiceWithVersion(ctx context.Context, id strin
 func (c *Client) updatePrefRioServiceWithVersion(ctx context.Context, id string, service *models.PrefRioService, userName, userCPF, changeReason string, rollbackToVersion int64) (*models.PrefRioService, error) {
 	collectionName := "prefrio_services_base"
 
-	// Verifica se o documento existe
+	// Verifica se o documento existe: só o 404 do Typesense é serviço inexistente
 	_, err := c.client.Collection(collectionName).Document(id).Retrieve(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("serviço não encontrado: %v", err)
+		if isTypesenseNotFound(err) {
+			return nil, fmt.Errorf("%w: %s: %w", ErrServiceNotFound, id, err)
+		}
+		return nil, fmt.Errorf("erro ao buscar serviço %s: %w", id, err)
 	}
 
 	// Busca a versão anterior (sempre, para rastrear mudanças)
@@ -1315,9 +1318,10 @@ func (c *Client) DeletePrefRioServiceWithVersion(ctx context.Context, id string,
 	collectionName := "prefrio_services_base"
 
 	// Busca o serviço antes de deletar para capturar versão
+	// GetPrefRioService já distingue o inexistente (ErrServiceNotFound) da falha do Typesense
 	service, err := c.GetPrefRioService(ctx, id)
 	if err != nil {
-		return fmt.Errorf("serviço não encontrado: %v", err)
+		return fmt.Errorf("erro ao buscar serviço antes de deletar: %w", err)
 	}
 
 	// Busca versão anterior se usuário fornecido
