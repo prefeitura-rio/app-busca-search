@@ -109,6 +109,7 @@ func (f *rollbackFakeTypesense) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		doc["id"] = fmt.Sprintf("%s-v%d", rollbackServiceID, len(f.versions)+1)
 		f.versions = append(f.versions, doc)
+		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(doc)
 	default:
 		http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
