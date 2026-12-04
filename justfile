@@ -2,6 +2,8 @@ run:
     go run ./cmd/api
 
 swagger:
+    # swag fails with "cannot find all dependencies" when the module cache is empty
+    go mod download
     go install github.com/swaggo/swag/cmd/swag@$(go list -m -f '{{{{.Version}}' github.com/swaggo/swag)
     $(go env GOPATH)/bin/swag init -g cmd/api/main.go --parseDependency --parseInternal
 
