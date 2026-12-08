@@ -51,8 +51,6 @@ func (h *CategoryHandler) GetCategories(c *gin.Context) {
 		Order:          c.DefaultQuery("order", "desc"),
 		IncludeEmpty:   c.Query("include_empty") == "true",
 		FilterCategory: c.Query("filter_category"),
-		Page:           parseIntQuery(c, "page", 1),
-		PerPage:        parseIntQuery(c, "per_page", 10),
 	}
 
 	// Validar sort_by
@@ -79,22 +77,26 @@ func (h *CategoryHandler) GetCategories(c *gin.Context) {
 	}
 
 	// Validar page
-	if req.Page < 1 {
+	page, err := strconv.Atoi(c.DefaultQuery("page", "1"))
+	if err != nil || page < 1 {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"error":   "Parâmetro page inválido",
-			"details": "Page deve ser maior ou igual a 1",
+			"details": "Page deve ser um inteiro maior ou igual a 1",
 		})
 		return
 	}
+	req.Page = page
 
 	// Validar per_page
-	if req.PerPage < 1 || req.PerPage > 100 {
+	perPage, err := strconv.Atoi(c.DefaultQuery("per_page", "10"))
+	if err != nil || perPage < 1 || perPage > 100 {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"error":   "Parâmetro per_page inválido",
-			"details": "PerPage deve estar entre 1 e 100",
+			"details": "PerPage deve ser um inteiro entre 1 e 100",
 		})
 		return
 	}
+	req.PerPage = perPage
 
 	// Executar busca de categorias
 	result, err := h.categoryService.GetCategories(c.Request.Context(), req)
