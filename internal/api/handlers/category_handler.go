@@ -1,8 +1,11 @@
 package handlers
 
 import (
+	"math"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/prefeitura-rio/app-busca-search/internal/models"
@@ -76,9 +79,11 @@ func (h *CategoryHandler) GetCategories(c *gin.Context) {
 		return
 	}
 
-	// Validar page
-	page, err := strconv.Atoi(c.DefaultQuery("page", "1"))
-	if err != nil || page < 1 {
+	rawQuery := c.Request.URL.RawQuery
+	page, ok := parseCategoryPaginationParam(rawQuery, categoryPaginationParam{
+		name: "page", defaultValue: 1, maxValue: math.MaxInt,
+	})
+	if !ok {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"error":   "Parâmetro page inválido",
 			"details": "Page deve ser um inteiro maior ou igual a 1",
@@ -87,9 +92,10 @@ func (h *CategoryHandler) GetCategories(c *gin.Context) {
 	}
 	req.Page = page
 
-	// Validar per_page
-	perPage, err := strconv.Atoi(c.DefaultQuery("per_page", "10"))
-	if err != nil || perPage < 1 || perPage > 100 {
+	perPage, ok := parseCategoryPaginationParam(rawQuery, categoryPaginationParam{
+		name: "per_page", defaultValue: 10, maxValue: 100,
+	})
+	if !ok {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"error":   "Parâmetro per_page inválido",
 			"details": "PerPage deve ser um inteiro entre 1 e 100",
@@ -109,6 +115,39 @@ func (h *CategoryHandler) GetCategories(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, result)
+}
+
+type categoryPaginationParam struct {
+	name         string
+	defaultValue int
+	maxValue     int
+}
+
+// Lê a query bruta porque URL.Query descarta pares malformados antes da validação.
+func parseCategoryPaginationParam(rawQuery string, param categoryPaginationParam) (int, bool) {
+	var first int
+	for pair := range strings.SplitSeq(rawQuery, "&") {
+		key, rawValue, _ := strings.Cut(pair, "=")
+		name, err := url.QueryUnescape(key)
+		if err != nil || name != param.name {
+			continue
+		}
+		value, err := url.QueryUnescape(rawValue)
+		if err != nil {
+			return 0, false
+		}
+		n, err := strconv.Atoi(value)
+		if err != nil || n < 1 || n > param.maxValue {
+			return 0, false
+		}
+		if first == 0 {
+			first = n
+		}
+	}
+	if first == 0 {
+		return param.defaultValue, true
+	}
+	return first, true
 }
 
 // parseIntQuery faz parse de query parameter inteiro com valor default

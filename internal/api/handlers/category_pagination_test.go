@@ -18,10 +18,18 @@ func TestGetCategoriesRejectsInvalidPagination(t *testing.T) {
 	}{
 		{query: "page=abc", param: "page"},
 		{query: "per_page=abc", param: "per_page"},
+		{query: "page=abc;", param: "page"},
+		{query: "per_page=abc;", param: "per_page"},
+		{query: "page=%ZZ", param: "page"},
+		{query: "per_page=%ZZ", param: "per_page"},
 		{query: "page=", param: "page"},
 		{query: "per_page=", param: "per_page"},
 		{query: "page=1.5", param: "page"},
 		{query: "page=9223372036854775808", param: "page"},
+		{query: "page=2&page=abc", param: "page"},
+		{query: "per_page=2&per_page=abc", param: "per_page"},
+		{query: "page=2&page=0", param: "page"},
+		{query: "per_page=2&per_page=101", param: "per_page"},
 		{query: "page=0", param: "page"},
 		{query: "per_page=0", param: "per_page"},
 		{query: "per_page=101", param: "per_page"},
@@ -65,6 +73,8 @@ func TestGetCategoriesUsesRequestedPaginationOrDefaults(t *testing.T) {
 		{name: "só per_page informado", query: "&per_page=2", page: 1, perPage: 2},
 		{name: "só page informado", query: "&page=2", page: 2, perPage: 10},
 		{name: "ambos válidos", query: "&page=3&per_page=100", page: 3, perPage: 100},
+		{name: "parâmetros codificados", query: "&%70age=%32&per%5Fpage=%34", page: 2, perPage: 4},
+		{name: "repetidos válidos usam o primeiro", query: "&page=2&page=3&per_page=4&per_page=5", page: 2, perPage: 4},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
