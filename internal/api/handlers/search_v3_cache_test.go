@@ -31,14 +31,13 @@ type cacheFakeTypesense struct {
 var totalPorFiltro = map[string]int{
 	"status:=1":                                                9,
 	"status:=1 && orgao_gestor:=`1400`":                        1,
-	"status:=1 && subtema:=`certidoes`":                        2,
-	"status:=1 && prazo:=`imediato`":                           3,
-	"status:=1 && gratuito:=true":                              4,
-	"status:=1 && gratuito:=false":                             5,
-	"status:=1 && canal_digital:=true":                         6,
-	"status:=1 && canal_digital:=false":                        7,
+	"status:=1 && sub_categoria:=`certidoes`":                  2,
+	"status:=1 && is_free:=true":                               4,
+	"status:=1 && is_free:=false":                              5,
 	"status:=1 && tema_geral:=`documentos`":                    8,
-	"status:=1 && orgao_gestor:=`1400` && canal_digital:=true": 10,
+	"status:=1 && orgao_gestor:=`1400` && is_free:=true":       10,
+	"status:=1 && orgao_gestor:=`1400` && is_free:=false":      11,
+	"status:=1 && sub_categoria:=`certidoes` && is_free:=true": 12,
 }
 
 func newCacheFakeTypesense(t *testing.T) *cacheFakeTypesense {
@@ -203,13 +202,12 @@ func TestSearchV3_CacheSeparaCadaFiltro(t *testing.T) {
 		{"sem filtro", "", 9},
 		{"orgao", "orgao=1400", 1},
 		{"sub_category", "sub_category=certidoes", 2},
-		{"tempo_max", "tempo_max=imediato", 3},
 		{"is_free=true", "is_free=true", 4},
 		{"is_free=false", "is_free=false", 5},
-		{"digital=true", "digital=true", 6},
-		{"digital=false", "digital=false", 7},
 		{"category", "category=documentos", 8},
-		{"orgao e digital", "orgao=1400&digital=true", 10},
+		{"orgao e is_free=true", "orgao=1400&is_free=true", 10},
+		{"orgao e is_free=false", "orgao=1400&is_free=false", 11},
+		{"sub_category e is_free=true", "sub_category=certidoes&is_free=true", 12},
 	}
 
 	// 1ª passada: cada busca vai ao Typesense e devolve o total da própria combinação.
@@ -247,7 +245,7 @@ func TestSearchV3_RepeticaoVemDoCache(t *testing.T) {
 		{"sem parâmetros opcionais", ""},
 		{"com filtro", "orgao=1400"},
 		{"com expand, recency e typos", "expand=false&recency=false&typos=1"},
-		{"com expand, recency e typos e filtro", "expand=true&recency=true&typos=2&orgao=1400&digital=true"},
+		{"com expand, recency e typos e filtro", "expand=true&recency=true&typos=2&orgao=1400&is_free=true"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
