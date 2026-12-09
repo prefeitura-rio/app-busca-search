@@ -302,9 +302,19 @@ func (t *TypesenseAdapter) MultiCollectionSearch(
 
 	// Mapeia resultados por collection
 	results := make(map[string]*SearchResult)
+	var absent []*SearchError
 	for i, coll := range collections {
 		item := &multiResult.Results[i]
 		if searchErr := multiSearchItemError(coll, item); searchErr != nil {
+			if searchErr.Code == http.StatusNotFound {
+				// Collection configurada que não existe no Typesense (404 "Not found." no resultado
+				// da busca): fica de fora, com log, para não derrubar a busca das outras. Se nenhuma
+				// collection responder, a busca falha logo abaixo.
+				log.Printf("[Search v3] collection %s inexistente no Typesense (code %d: %s): fora desta busca", coll, searchErr.Code, searchErr.Message)
+				absent = append(absent, searchErr)
+				results[coll] = &SearchResult{Hits: []ranking.Hit{}}
+				continue
+			}
 			if _, filtersSubcategory := filters["sub_categoria"]; filtersSubcategory && isMissingSubcategoryField(searchErr.Message) {
 				// Collection sem o campo sub_categoria (schema v3 não aplicado): nenhum serviço está
 				// indexado por subcategoria, então a busca é vazia, como nas rotas de subcategoria.
@@ -315,6 +325,12 @@ func (t *TypesenseAdapter) MultiCollectionSearch(
 			return nil, searchErr
 		}
 		results[coll] = t.transformResult(&api.SearchResult{Found: item.Found, Hits: item.Hits})
+	}
+
+	// Nenhuma collection existe: não há serviço a dizer que não atende à busca, então é erro,
+	// não lista vazia.
+	if len(absent) > 0 && len(absent) == len(collections) {
+		return nil, absent[0]
 	}
 
 	return results, nil

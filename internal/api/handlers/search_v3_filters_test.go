@@ -35,7 +35,10 @@ type filterSchemaTypesense struct {
 	status int
 	// searchError, quando preenchido, faz cada busca do multi_search falhar com esse erro (code 400).
 	searchError string
-	server      *httptest.Server
+	// absentCollections são collections configuradas na busca mas inexistentes no Typesense:
+	// a busca delas volta com {"code":404,"error":"Not found."}, como o multi_search faz.
+	absentCollections []string
+	server            *httptest.Server
 }
 
 func filterSchemaServices() []map[string]interface{} {
@@ -85,6 +88,10 @@ func newFilterSchemaTypesense(t *testing.T, withSubcategoria bool) *filterSchema
 		for _, s := range body.Searches {
 			filterBy, _ := s["filter_by"].(string)
 			f.record(filterBy)
+			if collection, _ := s["collection"].(string); f.isAbsent(collection) {
+				results = append(results, `{"code":404,"error":"Not found."}`)
+				continue
+			}
 			results = append(results, f.evaluate(filterBy))
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -92,6 +99,15 @@ func newFilterSchemaTypesense(t *testing.T, withSubcategoria bool) *filterSchema
 	}))
 	t.Cleanup(f.server.Close)
 	return f
+}
+
+func (f *filterSchemaTypesense) isAbsent(collection string) bool {
+	for _, absent := range f.absentCollections {
+		if absent == collection {
+			return true
+		}
+	}
+	return false
 }
 
 func (f *filterSchemaTypesense) record(filterBy string) {
@@ -160,12 +176,16 @@ func (f *filterSchemaTypesense) evaluate(filterBy string) string {
 func filterSchemaRouter(f *filterSchemaTypesense) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	client := typesense.NewClient(typesense.WithServer(f.server.URL), typesense.WithAPIKey("test-key"))
+	collections := map[string]*v3.CollectionConfig{"prefrio_services_base": v3.DefaultPrefRioConfig()}
+	for _, absent := range f.absentCollections {
+		collections[absent] = v3.DefaultPrefRioConfig()
+	}
 	engine := search.NewEngine(
 		adapter.NewTypesenseAdapter(client, f.server.URL, "test-key"),
 		nil, // sem Gemini: a busca usa só o texto
 		nil,
 		nil,
-		map[string]*v3.CollectionConfig{"prefrio_services_base": v3.DefaultPrefRioConfig()},
+		collections,
 		"prefrio_services_base",
 	)
 	r := gin.New()
@@ -389,5 +409,56 @@ func TestSearchV3Filters_SubCategoriaForaDoSchemaViraListaVazia(t *testing.T) {
 
 	if got := searchV3Total(t, getSearchV3(t, f, "is_free=true")); got != 3 {
 		t.Errorf("is_free=true na coleção sem sub_categoria: pagination.total = %d, esperado 3", got)
+	}
+}
+
+// DEV-1055 (regressão da 6.2): sem `collections`, a busca vai a todas as collections
+// configuradas, e uma delas (go-cursos em staging) não existe no Typesense. A busca segue
+// 200 com os serviços das demais, com ou sem filtro, e a ausência vai ao log.
+func TestSearchV3Filters_CollectionConfiguradaSemExistirNoTypesense(t *testing.T) {
+	tests := []struct {
+		name  string
+		query string
+		want  int
+	}{
+		{"sem filtro", "", 5},
+		{"is_free=true", "is_free=true", 3},
+		{"is_free=false", "is_free=false", 2},
+		{"category", "category=Tributos", 3},
+		{"orgao", "orgao=1400", 3},
+		{"sub_category", "sub_category=IPTU", 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFilterSchemaTypesense(t, true)
+			f.absentCollections = []string{"go-cursos"}
+			logs := captureLog(t)
+
+			if got := searchV3Total(t, getSearchV3(t, f, tt.query)); got != tt.want {
+				t.Errorf("pagination.total = %d, esperado %d", got, tt.want)
+			}
+			if !strings.Contains(logs.String(), "go-cursos") {
+				t.Errorf("a collection ausente não foi ao log: %q", logs.String())
+			}
+		})
+	}
+}
+
+// DEV-1055: se todas as collections pedidas estão ausentes, a busca falha (500 genérico):
+// não existe serviço nenhum a dizer que não atende ao filtro.
+func TestSearchV3Filters_TodasAsCollectionsAusentesRespondemErro(t *testing.T) {
+	f := newFilterSchemaTypesense(t, true)
+	f.absentCollections = []string{"go-cursos"}
+	logs := captureLog(t)
+
+	w := getSearchV3(t, f, "collections=go-cursos")
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("status %d, esperado 500; corpo: %s", w.Code, w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), "Not found") || strings.Contains(w.Body.String(), "go-cursos") {
+		t.Errorf("resposta vaza o erro interno: %s", w.Body.String())
+	}
+	if !strings.Contains(logs.String(), "go-cursos") {
+		t.Errorf("o erro não foi ao log: %q", logs.String())
 	}
 }

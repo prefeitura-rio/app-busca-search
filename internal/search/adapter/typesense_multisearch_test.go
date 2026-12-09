@@ -1,12 +1,15 @@
 package adapter
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	v3 "github.com/prefeitura-rio/app-busca-search/internal/models/v3"
@@ -85,6 +88,60 @@ func TestMultiCollectionSearch_SubcategoriaForaDoSchema(t *testing.T) {
 		a := multiSearchWith(t, other)
 		if _, err := runMultiSearch(a, []string{"a"}, map[string]interface{}{"status": 1, "sub_categoria": "IPTU"}); err == nil {
 			t.Fatal("esperado erro para campo is_free ausente")
+		}
+	})
+}
+
+// DEV-1055: collection configurada que não existe no Typesense (404 "Not found." no
+// resultado daquela busca, como go-cursos em staging) não derruba a busca das outras: fica
+// de fora, com log. Só quando nenhuma collection responde, ou quando outra busca falha de
+// verdade, a busca vira erro.
+func TestMultiCollectionSearch_CollectionInexistente(t *testing.T) {
+	const notFound = `{"code":404,"error":"Not found."}`
+
+	t.Run("uma collection ausente: as demais respondem e a ausente fica vazia, com log", func(t *testing.T) {
+		var logs bytes.Buffer
+		original := log.Writer()
+		log.SetOutput(&logs)
+		t.Cleanup(func() { log.SetOutput(original) })
+
+		a := multiSearchWith(t, `{"results":[`+notFound+`,{"found":2,"hits":[{"document":{"id":"x"}}]}]}`)
+		results, err := runMultiSearch(a, []string{"go-cursos", "prefrio_services_base"}, map[string]interface{}{"status": 1})
+		if err != nil {
+			t.Fatalf("erro inesperado: %v", err)
+		}
+		if got := results["prefrio_services_base"]; got == nil || got.TotalFound != 2 || len(got.Hits) != 1 {
+			t.Errorf("collection existente = %+v, esperado total 2 e 1 hit", got)
+		}
+		if got := results["go-cursos"]; got == nil || got.TotalFound != 0 || len(got.Hits) != 0 {
+			t.Errorf("collection ausente = %+v, esperado resultado vazio", got)
+		}
+		if !strings.Contains(logs.String(), "go-cursos") {
+			t.Errorf("a collection ausente não foi ao log: %q", logs.String())
+		}
+	})
+
+	t.Run("nenhuma collection responde: erro, não lista vazia", func(t *testing.T) {
+		a := multiSearchWith(t, `{"results":[`+notFound+`,`+notFound+`]}`)
+		_, err := runMultiSearch(a, []string{"go-cursos", "outra"}, map[string]interface{}{"status": 1})
+		var searchErr *SearchError
+		if !errors.As(err, &searchErr) {
+			t.Fatalf("erro %T (%v), esperado *SearchError", err, err)
+		}
+		if searchErr.Code != http.StatusNotFound {
+			t.Errorf("SearchError.Code = %d, esperado 404", searchErr.Code)
+		}
+	})
+
+	t.Run("a ausência não esconde a falha de outra collection", func(t *testing.T) {
+		a := multiSearchWith(t, `{"results":[`+notFound+`,{"code":400,"error":"boom"}]}`)
+		_, err := runMultiSearch(a, []string{"go-cursos", "b"}, map[string]interface{}{"status": 1})
+		var searchErr *SearchError
+		if !errors.As(err, &searchErr) {
+			t.Fatalf("erro %T (%v), esperado *SearchError", err, err)
+		}
+		if searchErr.Collection != "b" || searchErr.Code != http.StatusBadRequest {
+			t.Errorf("SearchError = %+v, esperado collection b e code 400", searchErr)
 		}
 	})
 }
