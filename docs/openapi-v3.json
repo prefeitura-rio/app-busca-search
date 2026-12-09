@@ -2952,36 +2952,9 @@
             }
           },
           {
-            "example": "\"imediato\"",
-            "description": "Filtrar por tempo máximo de atendimento.",
-            "name": "tempo_max",
-            "in": "query",
-            "schema": {
-              "type": "string",
-              "enum": [
-                "imediato",
-                "1_dia",
-                "2_a_5_dias",
-                "6_a_10_dias",
-                "11_a_15_dias",
-                "16_a_30_dias",
-                "mais_de_30_dias"
-              ]
-            }
-          },
-          {
             "example": true,
             "description": "Filtrar apenas serviços gratuitos (true) ou pagos (false).",
             "name": "is_free",
-            "in": "query",
-            "schema": {
-              "type": "boolean"
-            }
-          },
-          {
-            "example": true,
-            "description": "Filtrar serviços com canal digital disponível.",
-            "name": "digital",
             "in": "query",
             "schema": {
               "type": "boolean"
@@ -3009,7 +2982,7 @@
             }
           },
           "400": {
-            "description": "Parâmetros inválidos ou query vazia",
+            "description": "Parâmetros inválidos, query vazia ou filtro não suportado (tempo_max e digital não têm campo indexado)",
             "content": {
               "application/json": {
                 "schema": {

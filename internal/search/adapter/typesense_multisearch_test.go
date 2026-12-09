@@ -1,0 +1,165 @@
+package adapter
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	v3 "github.com/prefeitura-rio/app-busca-search/internal/models/v3"
+)
+
+const missingSubcategoryMessage = "Could not find a filter field named `sub_categoria` in the schema."
+
+// multiSearchWith devolve um adapter apontado para um Typesense falso que responde ao
+// /multi_search com o corpo dado (HTTP 200, como o Typesense faz mesmo quando uma busca falha).
+func multiSearchWith(t *testing.T, body string) *TypesenseAdapter {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, body)
+	}))
+	t.Cleanup(server.Close)
+	return NewTypesenseAdapter(nil, server.URL, "test-key")
+}
+
+func runMultiSearch(a *TypesenseAdapter, collections []string, filters map[string]interface{}) (map[string]*SearchResult, error) {
+	return a.MultiCollectionSearch(context.Background(), collections, "certidao", nil, v3.DefaultHumanConfig(), v3.SearchTypeKeyword, 1, 10, filters)
+}
+
+// DEV-1055: o erro de uma busca do multi_search (code/error no resultado) chega a quem
+// chamou, com a collection e o código; antes virava um resultado vazio.
+func TestMultiCollectionSearch_ErroDeUmaBuscaChegaAoChamador(t *testing.T) {
+	a := multiSearchWith(t, `{"results":[{"found":1,"hits":[{"document":{"id":"x"}}]},{"code":400,"error":"boom"}]}`)
+
+	results, err := runMultiSearch(a, []string{"a", "b"}, map[string]interface{}{"status": 1})
+	if err == nil {
+		t.Fatalf("esperado erro, veio %v", results)
+	}
+	var searchErr *SearchError
+	if !errors.As(err, &searchErr) {
+		t.Fatalf("erro %T (%v), esperado *SearchError", err, err)
+	}
+	if searchErr.Collection != "b" || searchErr.Code != 400 || searchErr.Message != "boom" {
+		t.Errorf("SearchError = %+v, esperado collection b, code 400, mensagem boom", searchErr)
+	}
+}
+
+// DEV-1055: resposta sem um resultado por busca não vira lista vazia em silêncio.
+func TestMultiCollectionSearch_RespostaIncompletaEErro(t *testing.T) {
+	a := multiSearchWith(t, `{"results":[]}`)
+	if _, err := runMultiSearch(a, []string{"a"}, map[string]interface{}{"status": 1}); err == nil {
+		t.Fatal("esperado erro para resposta sem resultados")
+	}
+}
+
+// DEV-1055: sub_categoria ausente do schema é lista vazia (como as rotas de subcategoria),
+// e só quando a busca de fato filtra por sub_categoria; qualquer outro erro continua erro.
+func TestMultiCollectionSearch_SubcategoriaForaDoSchema(t *testing.T) {
+	body := fmt.Sprintf(`{"results":[{"found":2,"hits":[]},{"code":400,"error":%q}]}`, missingSubcategoryMessage)
+
+	t.Run("filtra por sub_categoria: lista vazia na collection sem o campo", func(t *testing.T) {
+		a := multiSearchWith(t, body)
+		results, err := runMultiSearch(a, []string{"com", "sem"}, map[string]interface{}{"status": 1, "sub_categoria": "IPTU"})
+		if err != nil {
+			t.Fatalf("erro inesperado: %v", err)
+		}
+		if results["com"].TotalFound != 2 || results["sem"] == nil || results["sem"].TotalFound != 0 || len(results["sem"].Hits) != 0 {
+			t.Errorf("resultados = %+v, esperado com=2 e sem vazio", results)
+		}
+	})
+
+	t.Run("não filtra por sub_categoria: o mesmo erro não é engolido", func(t *testing.T) {
+		a := multiSearchWith(t, body)
+		if _, err := runMultiSearch(a, []string{"com", "sem"}, map[string]interface{}{"status": 1}); err == nil {
+			t.Fatal("esperado erro: a busca não filtrava por sub_categoria")
+		}
+	})
+
+	t.Run("outro campo ausente continua erro", func(t *testing.T) {
+		other := `{"results":[{"code":400,"error":"Could not find a filter field named ` + "`is_free`" + ` in the schema."}]}`
+		a := multiSearchWith(t, other)
+		if _, err := runMultiSearch(a, []string{"a"}, map[string]interface{}{"status": 1, "sub_categoria": "IPTU"}); err == nil {
+			t.Fatal("esperado erro para campo is_free ausente")
+		}
+	})
+}
+
+// DEV-1055: collection configurada que não existe no Typesense (404 "Not found." no
+// resultado daquela busca, como go-cursos em staging) não derruba a busca das outras: fica
+// de fora, com log. Só quando nenhuma collection responde, ou quando outra busca falha de
+// verdade, a busca vira erro.
+func TestMultiCollectionSearch_CollectionInexistente(t *testing.T) {
+	const notFound = `{"code":404,"error":"Not found."}`
+
+	t.Run("uma collection ausente: as demais respondem e a ausente fica vazia, com log", func(t *testing.T) {
+		var logs bytes.Buffer
+		original := log.Writer()
+		log.SetOutput(&logs)
+		t.Cleanup(func() { log.SetOutput(original) })
+
+		a := multiSearchWith(t, `{"results":[`+notFound+`,{"found":2,"hits":[{"document":{"id":"x"}}]}]}`)
+		results, err := runMultiSearch(a, []string{"go-cursos", "prefrio_services_base"}, map[string]interface{}{"status": 1})
+		if err != nil {
+			t.Fatalf("erro inesperado: %v", err)
+		}
+		if got := results["prefrio_services_base"]; got == nil || got.TotalFound != 2 || len(got.Hits) != 1 {
+			t.Errorf("collection existente = %+v, esperado total 2 e 1 hit", got)
+		}
+		if got := results["go-cursos"]; got == nil || got.TotalFound != 0 || len(got.Hits) != 0 {
+			t.Errorf("collection ausente = %+v, esperado resultado vazio", got)
+		}
+		if !strings.Contains(logs.String(), "go-cursos") {
+			t.Errorf("a collection ausente não foi ao log: %q", logs.String())
+		}
+	})
+
+	t.Run("nenhuma collection responde: erro, não lista vazia", func(t *testing.T) {
+		a := multiSearchWith(t, `{"results":[`+notFound+`,`+notFound+`]}`)
+		_, err := runMultiSearch(a, []string{"go-cursos", "outra"}, map[string]interface{}{"status": 1})
+		var searchErr *SearchError
+		if !errors.As(err, &searchErr) {
+			t.Fatalf("erro %T (%v), esperado *SearchError", err, err)
+		}
+		if searchErr.Code != http.StatusNotFound {
+			t.Errorf("SearchError.Code = %d, esperado 404", searchErr.Code)
+		}
+	})
+
+	t.Run("a ausência não esconde a falha de outra collection", func(t *testing.T) {
+		a := multiSearchWith(t, `{"results":[`+notFound+`,{"code":400,"error":"boom"}]}`)
+		_, err := runMultiSearch(a, []string{"go-cursos", "b"}, map[string]interface{}{"status": 1})
+		var searchErr *SearchError
+		if !errors.As(err, &searchErr) {
+			t.Fatalf("erro %T (%v), esperado *SearchError", err, err)
+		}
+		if searchErr.Collection != "b" || searchErr.Code != http.StatusBadRequest {
+			t.Errorf("SearchError = %+v, esperado collection b e code 400", searchErr)
+		}
+	})
+}
+
+// DEV-1055: o mesmo conjunto de filtros gera sempre o mesmo filter_by.
+func TestBuildFilterBy_OrdemEstavel(t *testing.T) {
+	a := NewTypesenseAdapter(nil, "http://typesense.test", "test-key")
+	filters := map[string]interface{}{
+		"status":        1,
+		"tema_geral":    "Tributos",
+		"sub_categoria": "IPTU",
+		"orgao_gestor":  "1400",
+		"is_free":       false,
+	}
+	want := "is_free:=false && orgao_gestor:=`1400` && status:=1 && sub_categoria:=`IPTU` && tema_geral:=`Tributos`"
+	for i := 0; i < 50; i++ {
+		if got := a.buildFilterBy(filters); got != want {
+			t.Fatalf("filter_by = %q, esperado %q", got, want)
+		}
+	}
+}

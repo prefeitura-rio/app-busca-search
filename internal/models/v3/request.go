@@ -1,6 +1,9 @@
 package v3
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
 
 // SearchRequest representa uma requisição de busca v3
 // @Description Parâmetros de requisição para busca unificada v3.
@@ -40,12 +43,14 @@ type SearchRequest struct {
 	SubCategory string `form:"sub_category" example:"certidoes"`
 	// Filtrar por órgão gestor
 	OrgaoGestor string `form:"orgao" example:"SMDC"`
-	// Filtrar por tempo máximo: imediato, 1_dia, 2_a_5_dias, etc
-	TempoMax string `form:"tempo_max" example:"imediato" enums:"imediato,1_dia,2_a_5_dias,6_a_10_dias,11_a_15_dias,16_a_30_dias,mais_de_30_dias"`
-	// Filtrar apenas serviços gratuitos
+	// Não suportado: o schema não tem campo indexado de faixa de prazo. Quando informado,
+	// Validate responde ErrFilterNotSupported (400) em vez de uma lista vazia.
+	TempoMax string `form:"tempo_max" swaggerignore:"true"`
+	// Filtrar apenas serviços gratuitos (true) ou pagos (false)
 	IsFree *bool `form:"is_free" example:"true"`
-	// Filtrar serviços com canal digital disponível
-	HasDigital *bool `form:"digital" example:"true"`
+	// Não suportado: o schema não tem campo indexado de canal digital. Quando informado,
+	// Validate responde ErrFilterNotSupported (400) em vez de uma lista vazia.
+	HasDigital *bool `form:"digital" swaggerignore:"true"`
 
 	// Campos a retornar (comma-separated). Reduz payload da resposta.
 	// Valores: id,collection,type,title,description,category,slug,url,score,data,buttons
@@ -90,7 +95,26 @@ func (r *SearchRequest) Validate() error {
 		r.Alpha = 0.3
 	}
 
+	// Recusa os filtros sem campo indexado depois de aplicar os padrões: a requisição sai
+	// normalizada mesmo quando é recusada.
+	if unsupported := r.unsupportedFilters(); len(unsupported) > 0 {
+		return fmt.Errorf("%w: %s", ErrFilterNotSupported, strings.Join(unsupported, ", "))
+	}
+
 	return nil
+}
+
+// unsupportedFilters lista os filtros informados que a busca não consegue aplicar porque o
+// schema da collection não tem campo indexado para eles (tempo_max e digital).
+func (r *SearchRequest) unsupportedFilters() []string {
+	var names []string
+	if r.TempoMax != "" {
+		names = append(names, "tempo_max")
+	}
+	if r.HasDigital != nil {
+		names = append(names, "digital")
+	}
+	return names
 }
 
 // GetExpand retorna se query expansion está habilitado
