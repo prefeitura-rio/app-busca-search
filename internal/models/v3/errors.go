@@ -5,7 +5,6 @@ import "errors"
 var (
 	ErrQueryRequired       = errors.New("query é obrigatória")
 	ErrInvalidSearchType   = errors.New("tipo de busca inválido (use: keyword, semantic, hybrid, ai)")
-	ErrFilterNotSupported  = errors.New("filtro não suportado")
 	ErrInvalidCollection   = errors.New("collection inválida")
 	ErrEmbeddingFailed     = errors.New("falha ao gerar embedding")
 	ErrSearchFailed        = errors.New("falha ao executar busca")

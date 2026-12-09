@@ -1,8 +1,6 @@
 package handlers
 
 import (
-	"errors"
-	"log"
 	"net/http"
 	"strings"
 
@@ -77,12 +75,14 @@ func NewSearchHandlerV3(engine *search.Engine) *SearchHandlerV3 {
 // @Param category query string false "Filtrar por categoria (tema_geral). Case-insensitive." example("documentos")
 // @Param sub_category query string false "Filtrar por subcategoria. Case-insensitive." example("certidoes")
 // @Param orgao query string false "Filtrar por órgão gestor responsável pelo serviço." example("SMDC")
+// @Param tempo_max query string false "Filtrar por tempo máximo de atendimento." Enums(imediato, 1_dia, 2_a_5_dias, 6_a_10_dias, 11_a_15_dias, 16_a_30_dias, mais_de_30_dias) example("imediato")
 // @Param is_free query bool false "Filtrar apenas serviços gratuitos (true) ou pagos (false)." example(true)
+// @Param digital query bool false "Filtrar serviços com canal digital disponível." example(true)
 // @Param fields query string false "Campos específicos a retornar (comma-separated). Reduz payload. Campos: id,collection,type,title,description,category,slug,url,score,data,buttons" example("title,description,score,buttons")
 // @Success 200 {object} v3.SearchResponse "Resposta completa (mode=human, sem fields)"
 // @Success 200 {object} v3.AgentSearchResponse "Resposta compacta para agentes (mode=agent)"
 // @Success 200 {object} v3.FilteredSearchResponse "Resposta com campos filtrados (quando fields é especificado)"
-// @Failure 400 {object} map[string]string "Parâmetros inválidos, query vazia ou filtro não suportado (tempo_max e digital não têm campo indexado)"
+// @Failure 400 {object} map[string]string "Parâmetros inválidos ou query vazia"
 // @Failure 500 {object} map[string]string "Erro interno do servidor"
 // @Router /api/v3/search [get]
 func (h *SearchHandlerV3) Search(c *gin.Context) {
@@ -108,14 +108,8 @@ func (h *SearchHandlerV3) Search(c *gin.Context) {
 	result, err := h.engine.Search(c.Request.Context(), &req)
 	if err != nil {
 		status := http.StatusInternalServerError
-		switch {
-		case errors.Is(err, v3.ErrQueryRequired), errors.Is(err, v3.ErrInvalidSearchType), errors.Is(err, v3.ErrFilterNotSupported):
+		if err == v3.ErrQueryRequired || err == v3.ErrInvalidSearchType {
 			status = http.StatusBadRequest
-		case errors.Is(err, search.ErrTypesenseFailed):
-			// Rota pública: o detalhe do erro do Typesense fica só no log interno
-			log.Printf("[SearchV3] erro ao executar busca v3 %s: %v", req.Type, err)
-			c.JSON(status, gin.H{"error": "Erro ao executar busca"})
-			return
 		}
 		c.JSON(status, gin.H{"error": err.Error()})
 		return
