@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -38,6 +40,19 @@ func NewTypesenseAdapter(client *typesense.Client, baseURL, apiKey string) *Type
 type SearchResult struct {
 	Hits       []ranking.Hit
 	TotalFound int
+}
+
+// SearchError é a falha de uma busca individual de um multi_search. O Typesense responde
+// HTTP 200 ao lote e põe code e error no resultado da busca que falhou (por exemplo, filtro
+// por um campo que não existe no schema da collection).
+type SearchError struct {
+	Collection string
+	Code       int
+	Message    string
+}
+
+func (e *SearchError) Error() string {
+	return fmt.Sprintf("busca em %s falhou (code %d): %s", e.Collection, e.Code, e.Message)
 }
 
 // KeywordSearch executa busca textual
@@ -276,21 +291,59 @@ func (t *TypesenseAdapter) MultiCollectionSearch(
 	}
 
 	var multiResult struct {
-		Results []api.SearchResult `json:"results"`
+		Results []api.MultiSearchResultItem `json:"results"`
 	}
 	if err := json.Unmarshal(body, &multiResult); err != nil {
 		return nil, fmt.Errorf("erro ao parsear resposta: %w", err)
+	}
+	if len(multiResult.Results) != len(collections) {
+		return nil, fmt.Errorf("resposta do multi_search com %d resultados para %d buscas", len(multiResult.Results), len(collections))
 	}
 
 	// Mapeia resultados por collection
 	results := make(map[string]*SearchResult)
 	for i, coll := range collections {
-		if i < len(multiResult.Results) {
-			results[coll] = t.transformResult(&multiResult.Results[i])
+		item := &multiResult.Results[i]
+		if searchErr := multiSearchItemError(coll, item); searchErr != nil {
+			if _, filtersSubcategory := filters["sub_categoria"]; filtersSubcategory && isMissingSubcategoryField(searchErr.Message) {
+				// Collection sem o campo sub_categoria (schema v3 não aplicado): nenhum serviço está
+				// indexado por subcategoria, então a busca é vazia, como nas rotas de subcategoria.
+				log.Printf("[Search v3] campo sub_categoria ausente no schema de %s (schema v3 não aplicado?): respondendo lista vazia", coll)
+				results[coll] = &SearchResult{Hits: []ranking.Hit{}}
+				continue
+			}
+			return nil, searchErr
 		}
+		results[coll] = t.transformResult(&api.SearchResult{Found: item.Found, Hits: item.Hits})
 	}
 
 	return results, nil
+}
+
+// multiSearchItemError devolve o erro de uma busca do multi_search, ou nil se ela deu certo.
+func multiSearchItemError(collection string, item *api.MultiSearchResultItem) *SearchError {
+	failed := item.Error != nil && *item.Error != ""
+	if item.Code != nil && *item.Code >= http.StatusBadRequest {
+		failed = true
+	}
+	if !failed {
+		return nil
+	}
+
+	searchErr := &SearchError{Collection: collection}
+	if item.Code != nil {
+		searchErr.Code = int(*item.Code)
+	}
+	if item.Error != nil {
+		searchErr.Message = *item.Error
+	}
+	return searchErr
+}
+
+// isMissingSubcategoryField diz se a mensagem do Typesense recusa o filtro porque o campo
+// sub_categoria não existe no schema da collection.
+func isMissingSubcategoryField(message string) bool {
+	return strings.Contains(message, "Could not find a filter field named `sub_categoria`")
 }
 
 func (t *TypesenseAdapter) executeMultiSearch(ctx context.Context, body map[string]interface{}) (*SearchResult, error) {
@@ -371,9 +424,16 @@ func (t *TypesenseAdapter) buildFilterBy(filters map[string]interface{}) string 
 		return ""
 	}
 
+	// Ordem estável: o mesmo conjunto de filtros gera sempre o mesmo filter_by.
+	keys := make([]string, 0, len(filters))
+	for key := range filters {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+
 	parts := make([]string, 0, len(filters))
-	for key, value := range filters {
-		switch v := value.(type) {
+	for _, key := range keys {
+		switch v := filters[key].(type) {
 		case string:
 			// Valores de texto vêm do cliente: ficam entre backticks, sem backticks
 			// internos, para que não injetem expressões (ex.: "|| status:=0") no filtro.

@@ -369,20 +369,17 @@ func buildSearchFilters(req *v3.SearchRequest) map[string]interface{} {
 		filters["tema_geral"] = req.Category
 	}
 	if req.SubCategory != "" {
-		filters["subtema"] = req.SubCategory
+		filters["sub_categoria"] = req.SubCategory
 	}
 	if req.OrgaoGestor != "" {
 		filters["orgao_gestor"] = req.OrgaoGestor
 	}
-	if req.TempoMax != "" {
-		filters["prazo"] = req.TempoMax
-	}
 	if req.IsFree != nil {
-		filters["gratuito"] = *req.IsFree
+		filters["is_free"] = *req.IsFree
 	}
-	if req.HasDigital != nil {
-		filters["canal_digital"] = *req.HasDigital
-	}
+	// tempo_max e digital não viram filtro: o schema não tem campo indexado que os sustente
+	// (tempo_atendimento é texto livre e canais_digitais é uma lista), então SearchRequest.Validate
+	// os recusa com 400 antes de chegar aqui.
 
 	return filters
 }

@@ -1,6 +1,7 @@
 package search
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -21,7 +22,10 @@ func newCacheRequest(t *testing.T, mutate func(*v3.SearchRequest)) *v3.SearchReq
 	if mutate != nil {
 		mutate(req)
 	}
-	if err := req.Validate(); err != nil {
+	// Validate recusa tempo_max e digital (DEV-1055: sem campo indexado, a busca responde 400
+	// antes do cache), mas só depois de aplicar os padrões. A chave continua distinguindo os
+	// dois filtros, para o cache nunca misturar buscas se um dia eles voltarem a ser aceitos.
+	if err := req.Validate(); err != nil && !errors.Is(err, v3.ErrFilterNotSupported) {
 		t.Fatalf("Validate: %v", err)
 	}
 	return req
