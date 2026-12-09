@@ -71,10 +71,6 @@ func (r *SearchRequest) Validate() error {
 		return ErrInvalidSearchType
 	}
 
-	if unsupported := r.unsupportedFilters(); len(unsupported) > 0 {
-		return fmt.Errorf("%w: %s", ErrFilterNotSupported, strings.Join(unsupported, ", "))
-	}
-
 	// Defaults de paginação
 	if r.Page < 1 {
 		r.Page = 1
@@ -97,6 +93,12 @@ func (r *SearchRequest) Validate() error {
 	// Default de alpha
 	if r.Alpha <= 0 || r.Alpha > 1 {
 		r.Alpha = 0.3
+	}
+
+	// Recusa os filtros sem campo indexado depois de aplicar os padrões: a requisição sai
+	// normalizada mesmo quando é recusada.
+	if unsupported := r.unsupportedFilters(); len(unsupported) > 0 {
+		return fmt.Errorf("%w: %s", ErrFilterNotSupported, strings.Join(unsupported, ", "))
 	}
 
 	return nil
