@@ -214,7 +214,7 @@ func TestPublicSearchV3_AlwaysFilterPublished(t *testing.T) {
 		"q=a&type=keyword&status=0",
 		"q=a&type=hybrid&status=0&mode=agent",
 		"q=a&type=keyword&status=0&category=" + hostile,
-		"q=a&type=keyword&status=0&category=" + hostileTick + "&sub_category=" + hostileTick + "&orgao=" + hostile + "&tempo_max=" + hostile,
+		"q=a&type=keyword&status=0&category=" + hostileTick + "&sub_category=" + hostileTick + "&orgao=" + hostile + "&is_free=true",
 	}
 
 	for _, rawQuery := range queries {
