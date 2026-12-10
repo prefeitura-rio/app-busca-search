@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/prefeitura-rio/app-busca-search/internal/config"
 	"google.golang.org/genai"
 )
 
@@ -24,8 +25,8 @@ type GeminiConfig struct {
 // DefaultGeminiConfig retorna configuração padrão
 func DefaultGeminiConfig() GeminiConfig {
 	return GeminiConfig{
-		EmbeddingModel:      "text-embedding-004",
-		ChatModel:           "gemini-2.0-flash",
+		EmbeddingModel:      config.DefaultGeminiEmbeddingModel,
+		ChatModel:           config.DefaultGeminiChatModel,
 		EmbeddingDimensions: 768,
 		MaxTextLength:       10000,
 		CacheTTLMinutes:     30,

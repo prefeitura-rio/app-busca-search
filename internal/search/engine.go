@@ -3,6 +3,7 @@ package search
 import (
 	"context"
 	"fmt"
+	"log"
 	"sort"
 	"strings"
 	"sync"
@@ -175,7 +176,9 @@ func (e *Engine) Search(ctx context.Context, req *v3.SearchRequest) (*v3.SearchR
 			if req.Type == v3.SearchTypeSemantic {
 				return nil, fmt.Errorf("%w: %v", ErrEmbeddingService, embeddingErr)
 			}
-			// Fallback para keyword
+			// Fallback para keyword: a busca segue, mas a falha do embedding (modelo
+			// descontinuado, cota, Gemini fora) não pode passar despercebida
+			log.Printf("[SearchV3] embedding indisponível, busca %s caiu para keyword: %v", req.Type, embeddingErr)
 			req.Type = v3.SearchTypeKeyword
 		}
 

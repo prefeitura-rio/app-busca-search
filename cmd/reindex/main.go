@@ -378,7 +378,7 @@ func (r *Reindexer) generateEmbedding(ctx context.Context, text string) ([]float
 
 	model := r.embeddingModel
 	if model == "" {
-		model = "text-embedding-004"
+		model = config.DefaultGeminiEmbeddingModel
 	}
 
 	content := genai.NewContentFromText(text, genai.RoleUser)
