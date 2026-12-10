@@ -124,6 +124,7 @@ type categoryPaginationParam struct {
 }
 
 // Lê a query bruta porque URL.Query descarta pares malformados antes da validação.
+// Compartilhada por categorias e subcategorias: valor ausente usa o padrão; presente e inválido é recusado.
 func parseCategoryPaginationParam(rawQuery string, param categoryPaginationParam) (int, bool) {
 	var first int
 	for pair := range strings.SplitSeq(rawQuery, "&") {
@@ -148,19 +149,4 @@ func parseCategoryPaginationParam(rawQuery string, param categoryPaginationParam
 		return param.defaultValue, true
 	}
 	return first, true
-}
-
-// parseIntQuery faz parse de query parameter inteiro com valor default
-func parseIntQuery(c *gin.Context, param string, defaultValue int) int {
-	valueStr := c.Query(param)
-	if valueStr == "" {
-		return defaultValue
-	}
-
-	value, err := strconv.Atoi(valueStr)
-	if err != nil {
-		return defaultValue
-	}
-
-	return value
 }

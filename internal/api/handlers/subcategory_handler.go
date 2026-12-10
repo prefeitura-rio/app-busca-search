@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"log"
+	"math"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -123,30 +124,36 @@ func (h *SubcategoryHandler) GetServicesBySubcategory(c *gin.Context) {
 		return
 	}
 
-	// Parse query parameters
+	// Validar paginação a partir da query bruta: valor ausente usa o padrão; valor presente que
+	// não é inteiro válido responde 400 em vez de cair no padrão como se tivesse sido aceito.
+	rawQuery := c.Request.URL.RawQuery
+	page, ok := parseCategoryPaginationParam(rawQuery, categoryPaginationParam{
+		name: "page", defaultValue: 1, maxValue: math.MaxInt,
+	})
+	if !ok {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error":   "Parâmetro page inválido",
+			"details": "Page deve ser um inteiro maior ou igual a 1",
+		})
+		return
+	}
+
+	perPage, ok := parseCategoryPaginationParam(rawQuery, categoryPaginationParam{
+		name: "per_page", defaultValue: 10, maxValue: 100,
+	})
+	if !ok {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error":   "Parâmetro per_page inválido",
+			"details": "PerPage deve ser um inteiro entre 1 e 100",
+		})
+		return
+	}
+
 	req := &models.SubcategoryServicesRequest{
 		Subcategory: subcategory,
 		Category:    c.Query("category"),
-		Page:        parseIntQuery(c, "page", 1),
-		PerPage:     parseIntQuery(c, "per_page", 10),
-	}
-
-	// Validar page
-	if req.Page < 1 {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":   "Parâmetro page inválido",
-			"details": "Page deve ser maior ou igual a 1",
-		})
-		return
-	}
-
-	// Validar per_page
-	if req.PerPage < 1 || req.PerPage > 100 {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":   "Parâmetro per_page inválido",
-			"details": "PerPage deve estar entre 1 e 100",
-		})
-		return
+		Page:        page,
+		PerPage:     perPage,
 	}
 
 	// Executar busca de serviços
