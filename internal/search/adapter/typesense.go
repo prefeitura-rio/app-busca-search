@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -243,6 +244,10 @@ func (t *TypesenseAdapter) MultiCollectionSearch(
 			// Prioriza matches exatos no titulo e posicao dos tokens
 			search["prioritize_exact_match"] = true
 			search["prioritize_token_position"] = true
+			// Tolerancia a erros de digitacao pedida (typos ou o padrao do modo). Sem este
+			// parametro o Typesense aplica a tolerancia padrao dele (2) e typos=0 nao tem efeito.
+			// A busca semantica (q="*") nao tem termo a tolerar e nao o leva.
+			search["num_typos"] = numTyposParam(config.NumTypos)
 		}
 
 		if vectorQuery != "" {
@@ -334,6 +339,18 @@ func (t *TypesenseAdapter) MultiCollectionSearch(
 	}
 
 	return results, nil
+}
+
+// numTyposParam formata num_typos para o Typesense, que aceita de 0 (exato) a 2. É texto,
+// como o cliente oficial do Typesense o envia.
+func numTyposParam(numTypos int) string {
+	if numTypos < 0 {
+		numTypos = 0
+	}
+	if numTypos > 2 {
+		numTypos = 2
+	}
+	return strconv.Itoa(numTypos)
 }
 
 // multiSearchItemError devolve o erro de uma busca do multi_search, ou nil se ela deu certo.

@@ -3,6 +3,7 @@ package adapter
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -160,6 +161,133 @@ func TestBuildFilterBy_OrdemEstavel(t *testing.T) {
 	for i := 0; i < 50; i++ {
 		if got := a.buildFilterBy(filters); got != want {
 			t.Fatalf("filter_by = %q, esperado %q", got, want)
+		}
+	}
+}
+
+// capturingMultiSearch devolve um adapter apontado para um Typesense falso que registra o
+// corpo de cada /multi_search e responde com um resultado vazio por busca do lote.
+func capturingMultiSearch(t *testing.T) (*TypesenseAdapter, func() []map[string]interface{}) {
+	t.Helper()
+	var captured []map[string]interface{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Searches []map[string]interface{} `json:"searches"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("corpo do multi_search inválido: %v", err)
+		}
+		captured = body.Searches
+		results := make([]string, len(body.Searches))
+		for i := range results {
+			results[i] = `{"found":0,"hits":[]}`
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"results":[`+strings.Join(results, ",")+`]}`)
+	}))
+	t.Cleanup(server.Close)
+	return NewTypesenseAdapter(nil, server.URL, "test-key"), func() []map[string]interface{} { return captured }
+}
+
+func typosPtr(n int) *int { return &n }
+
+// DEV-1056: typos (ou o padrão do modo, quando omitido) chega a cada busca textual do
+// multi_search como num_typos. Antes a busca da v3 não o enviava e o Typesense aplicava a
+// tolerância padrão dele (2), então typos=0 ainda casava termos com erro de digitação.
+func TestMultiCollectionSearch_EnviaNumTypos(t *testing.T) {
+	embedding := []float32{0.1, 0.2, 0.3}
+	collections := []string{"a", "b"}
+
+	tests := []struct {
+		name       string
+		mode       v3.SearchMode
+		typos      *int
+		searchType v3.SearchType
+		want       string
+	}{
+		{"typos=0 (exato)", v3.SearchModeHuman, typosPtr(0), v3.SearchTypeKeyword, "0"},
+		{"typos=1", v3.SearchModeHuman, typosPtr(1), v3.SearchTypeKeyword, "1"},
+		{"typos=2", v3.SearchModeHuman, typosPtr(2), v3.SearchTypeKeyword, "2"},
+		{"typos omitido no modo human: padrão 2", v3.SearchModeHuman, nil, v3.SearchTypeKeyword, "2"},
+		{"typos omitido no modo agent: padrão 1", v3.SearchModeAgent, nil, v3.SearchTypeKeyword, "1"},
+		{"typos=0 explícito vale também no modo agent", v3.SearchModeAgent, typosPtr(0), v3.SearchTypeKeyword, "0"},
+		{"typos=2 explícito vale também no modo agent", v3.SearchModeAgent, typosPtr(2), v3.SearchTypeKeyword, "2"},
+		{"typos acima de 2 é limitado a 2", v3.SearchModeHuman, typosPtr(9), v3.SearchTypeKeyword, "2"},
+		{"typos negativo é limitado a 0", v3.SearchModeHuman, typosPtr(-3), v3.SearchTypeKeyword, "0"},
+		{"hybrid: typos=0 acompanha a parte textual", v3.SearchModeHuman, typosPtr(0), v3.SearchTypeHybrid, "0"},
+		{"ai: typos=1 acompanha a parte textual", v3.SearchModeHuman, typosPtr(1), v3.SearchTypeAI, "1"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a, searches := capturingMultiSearch(t)
+
+			// Mesmo caminho do engine: validação, configuração do modo e ajustes do request.
+			req := &v3.SearchRequest{Query: "iptuu", Type: tt.searchType, Mode: tt.mode, Typos: tt.typos}
+			if err := req.Validate(); err != nil {
+				t.Fatalf("Validate: %v", err)
+			}
+			config := v3.ConfigForMode(req.Mode)
+			config.ApplyRequest(req)
+
+			if _, err := a.MultiCollectionSearch(context.Background(), collections, "iptuu", embedding, config, req.Type, 1, 10, nil); err != nil {
+				t.Fatalf("MultiCollectionSearch: %v", err)
+			}
+
+			got := searches()
+			if len(got) != len(collections) {
+				t.Fatalf("o multi_search levou %d buscas, esperado %d", len(got), len(collections))
+			}
+			for i, search := range got {
+				if search["num_typos"] != tt.want {
+					t.Errorf("busca %d (%v): num_typos = %#v, esperado %q", i, search["collection"], search["num_typos"], tt.want)
+				}
+			}
+		})
+	}
+}
+
+// DEV-1056: a busca semântica usa q="*" e não tem termo a tolerar: não leva num_typos.
+func TestMultiCollectionSearch_SemanticaNaoEnviaNumTypos(t *testing.T) {
+	a, searches := capturingMultiSearch(t)
+
+	req := &v3.SearchRequest{Query: "iptuu", Type: v3.SearchTypeSemantic, Typos: typosPtr(0)}
+	if err := req.Validate(); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	config := v3.ConfigForMode(req.Mode)
+	config.ApplyRequest(req)
+
+	if _, err := a.MultiCollectionSearch(context.Background(), []string{"a"}, "iptuu", []float32{0.1, 0.2}, config, req.Type, 1, 10, nil); err != nil {
+		t.Fatalf("MultiCollectionSearch: %v", err)
+	}
+
+	got := searches()
+	if len(got) != 1 {
+		t.Fatalf("o multi_search levou %d buscas, esperado 1", len(got))
+	}
+	if _, present := got[0]["num_typos"]; present {
+		t.Errorf("busca semântica levou num_typos = %#v, esperado ausente", got[0]["num_typos"])
+	}
+}
+
+// DEV-1056: o adapter não repassa ao Typesense um valor fora de 0..2 (que ele recusaria com
+// 400), mesmo que a configuração chegue sem passar pelo ApplyRequest.
+func TestMultiCollectionSearch_NumTyposForaDaFaixaELimitado(t *testing.T) {
+	for _, tt := range []struct {
+		numTypos int
+		want     string
+	}{{-1, "0"}, {0, "0"}, {1, "1"}, {2, "2"}, {7, "2"}} {
+		a, searches := capturingMultiSearch(t)
+		config := v3.DefaultHumanConfig()
+		config.NumTypos = tt.numTypos
+
+		if _, err := a.MultiCollectionSearch(context.Background(), []string{"a"}, "iptu", nil, config, v3.SearchTypeKeyword, 1, 10, nil); err != nil {
+			t.Fatalf("MultiCollectionSearch: %v", err)
+		}
+		got := searches()
+		if len(got) != 1 || got[0]["num_typos"] != tt.want {
+			t.Errorf("NumTypos=%d: num_typos = %#v, esperado %q", tt.numTypos, got, tt.want)
 		}
 	}
 }
