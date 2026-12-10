@@ -78,6 +78,47 @@ func TestScorer_SetTextReferenceUsaOMelhorDeTodasAsCollections(t *testing.T) {
 	}
 }
 
+// DEV-1133: em hybrid, o termo de texto da fórmula alpha*text + (1-alpha)*vector deixa de ser
+// constante: dois hits com a mesma distância vetorial e text_match diferente têm hybrid
+// diferente, e o que tem mais relevância textual fica à frente.
+func TestScorer_HibridoUsaOScoreTextualQueVaria(t *testing.T) {
+	config := keywordConfig()
+	config.Alpha = 0.4
+
+	vectorDistance, farDistance := float32(0.2), float32(0.6)
+	textMatchHitWithVector := func(title string, textMatch int64, distance float32) Hit {
+		hit := textMatchHit(title, "Tributos", textMatch)
+		hit.VectorDistance = &distance
+		return hit
+	}
+	hits := []Hit{
+		textMatchHitWithVector("A", bestOneToken.value(), vectorDistance),
+		textMatchHitWithVector("B", textMatchFields{tokens: 1, verbatim: 1, offset: 200, weight: 15, fields: 4}.value(), vectorDistance),
+		textMatchHitWithVector("C", bestOneToken.value(), farDistance),
+	}
+
+	scorer := NewScorer(config)
+	scorer.PrepareNormalization(hits)
+	a := scorer.Calculate(hits[0], v3.SearchTypeHybrid)
+	b := scorer.Calculate(hits[1], v3.SearchTypeHybrid)
+
+	if a.VectorScore != b.VectorScore || a.VectorScore <= 0 {
+		t.Fatalf("premissa do teste: A e B têm a mesma similaridade vetorial positiva, e são %v e %v", a.VectorScore, b.VectorScore)
+	}
+	if a.TextScore != 1 || b.TextScore >= a.TextScore {
+		t.Errorf("TextScore de A = %v e de B = %v, esperado 1 e menor que 1", a.TextScore, b.TextScore)
+	}
+	for name, got := range map[string]*ScoreResult{"A": a, "B": b} {
+		want := config.Alpha*got.TextScore + (1-config.Alpha)*got.VectorScore
+		if got.HybridScore != want {
+			t.Errorf("HybridScore de %s = %v, esperado alpha*text + (1-alpha)*vector = %v", name, got.HybridScore, want)
+		}
+	}
+	if b.HybridScore >= a.HybridScore {
+		t.Errorf("HybridScore de B (%v) deveria ser menor que o de A (%v): mesma similaridade vetorial, menos relevância textual", b.HybridScore, a.HybridScore)
+	}
+}
+
 func TestBestTextMatch(t *testing.T) {
 	small, big := int64(10), int64(20)
 	if got := BestTextMatch(nil); got != 0 {
