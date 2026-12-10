@@ -58,11 +58,32 @@ func NewScorerWithPopularity(config *v3.SearchConfig, popularity PopularityProvi
 	}
 }
 
-// PrepareNormalization calcula bounds para normalização min-max
+// BestTextMatch devolve o maior text_match dos hits (0 se nenhum tem match textual)
+func BestTextMatch(hits []Hit) int64 {
+	var best int64
+	for _, hit := range hits {
+		if hit.TextMatch != nil && *hit.TextMatch > best {
+			best = *hit.TextMatch
+		}
+	}
+	return best
+}
+
+// SetTextReference define o melhor text_match da busca, a referência (1.0) do score textual.
+// PrepareNormalization já a define com os hits que recebe; a engine a amplia para o melhor
+// hit de todas as collections, que têm o text_match na mesma escala.
+func (s *Scorer) SetTextReference(best int64) {
+	s.normalizer.SetTextReference(best)
+}
+
+// PrepareNormalization calcula bounds para normalização min-max dos vetores e a referência
+// da normalização textual (o melhor text_match dos hits)
 func (s *Scorer) PrepareNormalization(hits []Hit) {
 	if len(hits) == 0 {
 		return
 	}
+
+	s.normalizer.SetTextReference(BestTextMatch(hits))
 
 	minDist := math.MaxFloat64
 	maxDist := -math.MaxFloat64
@@ -91,9 +112,9 @@ func (s *Scorer) Calculate(hit Hit, searchType v3.SearchType) *ScoreResult {
 func (s *Scorer) CalculateWithQuery(hit Hit, searchType v3.SearchType, query string) *ScoreResult {
 	result := &ScoreResult{}
 
-	// Text score (log normalization)
+	// Text score (relativo ao melhor text_match da busca)
 	if hit.TextMatch != nil {
-		result.TextScore = s.normalizer.LogNormalize(float64(*hit.TextMatch))
+		result.TextScore = s.normalizer.NormalizeTextMatch(*hit.TextMatch)
 	}
 
 	// Vector score (min-max normalization)
