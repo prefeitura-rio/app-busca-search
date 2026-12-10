@@ -2,6 +2,8 @@ package v3
 
 import (
 	"fmt"
+	"net/url"
+	"reflect"
 	"strings"
 )
 
@@ -59,6 +61,58 @@ type SearchRequest struct {
 	// Interno (preenchido pelo handler, não exposto na API)
 	ParsedCollections []string `form:"-" json:"-" swaggerignore:"true"`
 	ParsedFields      []string `form:"-" json:"-" swaggerignore:"true"`
+}
+
+// optionalQueryParams são os parâmetros opcionais da requisição: os campos ponteiro, em que
+// nil significa "não informado" e o padrão vem do modo (ou de nenhum filtro). Calculado dos
+// campos para que um ponteiro novo entre na lista sozinho.
+var optionalQueryParams = func() []string {
+	var names []string
+	t := reflect.TypeOf(SearchRequest{})
+	for i := 0; i < t.NumField(); i++ {
+		field := t.Field(i)
+		name, _, _ := strings.Cut(field.Tag.Get("form"), ",")
+		if field.Type.Kind() == reflect.Ptr && name != "" && name != "-" {
+			names = append(names, name)
+		}
+	}
+	return names
+}()
+
+// OptionalQueryParams lista os parâmetros opcionais da busca (expand, recency, typos, is_free
+// e digital): os campos ponteiro de SearchRequest.
+func OptionalQueryParams() []string {
+	return append([]string(nil), optionalQueryParams...)
+}
+
+// WithoutEmptyOptionalParams devolve uma cópia da query string sem os valores vazios dos
+// parâmetros opcionais: informar o parâmetro sem valor (is_free=) equivale a não informá-lo.
+// O binding do gin lê o valor vazio de um *bool como false (e o de um *int como 0), o que
+// transformava is_free= em "só os pagos", expand= e recency= em false e typos= em busca
+// exata. Valores não vazios, ainda que inválidos, seguem para o binding, que os recusa.
+func WithoutEmptyOptionalParams(values url.Values) url.Values {
+	cleaned := make(url.Values, len(values))
+	for key, vs := range values {
+		cleaned[key] = append([]string(nil), vs...)
+	}
+	for _, name := range optionalQueryParams {
+		vs, ok := cleaned[name]
+		if !ok {
+			continue
+		}
+		kept := vs[:0]
+		for _, v := range vs {
+			if v != "" {
+				kept = append(kept, v)
+			}
+		}
+		if len(kept) == 0 {
+			delete(cleaned, name)
+			continue
+		}
+		cleaned[name] = kept
+	}
+	return cleaned
 }
 
 // Validate valida e aplica defaults à requisição
