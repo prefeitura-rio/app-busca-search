@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/gin-gonic/gin/binding"
 	"github.com/prefeitura-rio/app-busca-search/internal/models/v3"
 	"github.com/prefeitura-rio/app-busca-search/internal/search"
 )
@@ -21,6 +22,22 @@ func NewSearchHandlerV3(engine *search.Engine) *SearchHandlerV3 {
 	return &SearchHandlerV3{
 		engine: engine,
 	}
+}
+
+// searchV3QueryBinding liga a query string à SearchRequest como o ShouldBindQuery do gin,
+// mas trata parâmetro opcional informado sem valor (is_free=, expand=, recency=, typos=,
+// digital=) como não informado: o gin leria o vazio como false (ou 0) e a busca passaria a
+// filtrar só os serviços pagos, sem expansão, sem recência ou sem tolerância a typos.
+type searchV3QueryBinding struct{}
+
+func (searchV3QueryBinding) Name() string { return "query" }
+
+func (searchV3QueryBinding) Bind(req *http.Request, obj any) error {
+	values := v3.WithoutEmptyOptionalParams(req.URL.Query())
+	if err := binding.MapFormWithTag(obj, values, "form"); err != nil {
+		return err
+	}
+	return binding.Validator.ValidateStruct(obj)
 }
 
 // Search godoc
@@ -50,6 +67,9 @@ func NewSearchHandlerV3(engine *search.Engine) *SearchHandlerV3 {
 // @Description | expand    | true       | false      |
 // @Description | recency   | true       | false      |
 // @Description | typos     | 2          | 1          |
+// @Description
+// @Description ### Parâmetros opcionais vazios
+// @Description Um parâmetro opcional informado sem valor (`expand=`, `recency=`, `typos=`, `is_free=`, `digital=`) equivale a não informá-lo: vale o padrão do modo e nenhum filtro é aplicado.
 // @Description
 // @Description ### Tipos de Resposta (200 OK)
 // @Description O formato da resposta varia conforme os parâmetros:
@@ -88,7 +108,7 @@ func NewSearchHandlerV3(engine *search.Engine) *SearchHandlerV3 {
 func (h *SearchHandlerV3) Search(c *gin.Context) {
 	var req v3.SearchRequest
 
-	if err := c.ShouldBindQuery(&req); err != nil {
+	if err := c.ShouldBindWith(&req, searchV3QueryBinding{}); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"error":   "Parâmetros inválidos",
 			"details": err.Error(),
