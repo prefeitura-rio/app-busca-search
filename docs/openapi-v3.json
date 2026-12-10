@@ -3006,6 +3006,19 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Busca semântica indisponível: o serviço de embedding do Gemini não respondeu (só type=semantic; hybrid e ai caem para keyword)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
           }
         },
         "security": [
