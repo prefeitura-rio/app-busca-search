@@ -225,9 +225,11 @@ func (s *Scorer) calculatePopularity(doc map[string]interface{}) float64 {
 	return math.Min(1.1, boost)
 }
 
-// RankDocuments ordena documentos por score
+// RankDocuments ordena documentos por score. A ordenação é estável: documentos de mesmo score
+// ficam na ordem em que chegaram (a do Typesense; os serviços que só um sinônimo achou vêm
+// depois dos da query do cidadão).
 func (s *Scorer) RankDocuments(docs []v3.Document) {
-	sort.Slice(docs, func(i, j int) bool {
+	sort.SliceStable(docs, func(i, j int) bool {
 		return docs[i].Score.Final > docs[j].Score.Final
 	})
 }

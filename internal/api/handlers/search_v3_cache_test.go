@@ -56,11 +56,21 @@ func newCacheFakeTypesense(t *testing.T) *cacheFakeTypesense {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		// DEV-1132: a expansão por sinônimos manda, no mesmo lote, uma busca alternativa por
+		// sinônimo (com outra q) além da busca da query do cidadão em cada collection. Estes
+		// testes contam as buscas da query do cidadão, que são as que o cache e os parâmetros
+		// da rota decidem; as alternativas respondem como o lote pede, mas não são contadas.
+		var citizenQuery interface{}
+		if len(body.Searches) > 0 {
+			citizenQuery = body.Searches[0]["q"]
+		}
 		results := make([]string, 0, len(body.Searches))
 		for _, s := range body.Searches {
 			filterBy, _ := s["filter_by"].(string)
-			f.record(filterBy)
-			f.recordTypos(s["num_typos"])
+			if s["q"] == citizenQuery {
+				f.record(filterBy)
+				f.recordTypos(s["num_typos"])
+			}
 			results = append(results, fmt.Sprintf(`{"found":%d,"hits":[]}`, f.totalFor(filterBy)))
 		}
 		w.Header().Set("Content-Type", "application/json")
