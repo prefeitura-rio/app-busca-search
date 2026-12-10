@@ -203,6 +203,34 @@ func (t *TypesenseAdapter) MultiCollectionSearch(
 	page, perPage int,
 	filters map[string]interface{},
 ) (map[string]*SearchResult, error) {
+	return t.MultiCollectionSearchWithAlternatives(ctx, collections, query, nil, embedding, config, searchType, page, perPage, filters)
+}
+
+// altSearch identifica uma busca alternativa do multi_search: a collection em que roda e a query.
+type altSearch struct {
+	collection string
+	query      string
+}
+
+// MultiCollectionSearchWithAlternatives executa a busca em multiplas collections e soma a ela
+// as buscas alternativas (a query reescrita com um sinônimo, por exemplo). A busca de query é a
+// principal e define o resultado: os hits dela entram sempre, com os mesmos dados que teriam
+// sem alternativas, e os hits das alternativas só acrescentam serviços que ela não achou
+// (deduplicados pelo id; o hit da busca principal prevalece). Uma alternativa que falha é
+// registrada no log e ignorada, porque ela só amplia a busca; a falha da principal continua
+// sendo erro. As alternativas são buscas textuais, sem vector_query, e não se aplicam à busca
+// semântica (q="*").
+func (t *TypesenseAdapter) MultiCollectionSearchWithAlternatives(
+	ctx context.Context,
+	collections []string,
+	query string,
+	alternatives []string,
+	embedding []float32,
+	config *v3.SearchConfig,
+	searchType v3.SearchType,
+	page, perPage int,
+	filters map[string]interface{},
+) (map[string]*SearchResult, error) {
 	searches := make([]interface{}, 0, len(collections))
 
 	queryBy := strings.Join(config.QueryBy, ",")
@@ -228,7 +256,9 @@ func (t *TypesenseAdapter) MultiCollectionSearch(
 
 	filterBy := t.buildFilterBy(filters)
 
-	for _, coll := range collections {
+	// buildSearch monta uma busca do lote. A busca vetorial só vai na principal: a alternativa é
+	// textual e acrescenta os serviços que o sinônimo acha, não os vizinhos do embedding.
+	buildSearch := func(coll, q string, withVector bool) map[string]interface{} {
 		search := map[string]interface{}{
 			"collection": coll,
 			"per_page":   perPage,
@@ -238,7 +268,7 @@ func (t *TypesenseAdapter) MultiCollectionSearch(
 		if searchType == v3.SearchTypeSemantic {
 			search["q"] = "*"
 		} else {
-			search["q"] = query
+			search["q"] = q
 			search["query_by"] = queryBy
 			search["query_by_weights"] = queryByWeights
 			// Prioriza matches exatos no titulo e posicao dos tokens
@@ -250,7 +280,7 @@ func (t *TypesenseAdapter) MultiCollectionSearch(
 			search["num_typos"] = numTyposParam(config.NumTypos)
 		}
 
-		if vectorQuery != "" {
+		if withVector && vectorQuery != "" {
 			search["vector_query"] = vectorQuery
 		}
 
@@ -258,7 +288,26 @@ func (t *TypesenseAdapter) MultiCollectionSearch(
 			search["filter_by"] = filterBy
 		}
 
-		searches = append(searches, search)
+		return search
+	}
+
+	for _, coll := range collections {
+		searches = append(searches, buildSearch(coll, query, true))
+	}
+
+	// As buscas alternativas vão depois das principais: as primeiras len(collections) respostas
+	// são sempre as principais, na ordem de collections.
+	var alts []altSearch
+	if searchType != v3.SearchTypeSemantic {
+		for _, alt := range alternatives {
+			if alt == "" || alt == query {
+				continue
+			}
+			for _, coll := range collections {
+				alts = append(alts, altSearch{collection: coll, query: alt})
+				searches = append(searches, buildSearch(coll, alt, false))
+			}
+		}
 	}
 
 	multiSearchBody := map[string]interface{}{
@@ -301,13 +350,16 @@ func (t *TypesenseAdapter) MultiCollectionSearch(
 	if err := json.Unmarshal(body, &multiResult); err != nil {
 		return nil, fmt.Errorf("erro ao parsear resposta: %w", err)
 	}
-	if len(multiResult.Results) != len(collections) {
-		return nil, fmt.Errorf("resposta do multi_search com %d resultados para %d buscas", len(multiResult.Results), len(collections))
+	if len(multiResult.Results) != len(searches) {
+		return nil, fmt.Errorf("resposta do multi_search com %d resultados para %d buscas", len(multiResult.Results), len(searches))
 	}
 
 	// Mapeia resultados por collection
 	results := make(map[string]*SearchResult)
 	var absent []*SearchError
+	// Collections em que a busca principal já não achou nada por ausência da collection ou do
+	// campo de filtro: as alternativas delas falhariam do mesmo jeito e ficam de fora.
+	noAlternatives := make(map[string]bool)
 	for i, coll := range collections {
 		item := &multiResult.Results[i]
 		if searchErr := multiSearchItemError(coll, item); searchErr != nil {
@@ -318,6 +370,7 @@ func (t *TypesenseAdapter) MultiCollectionSearch(
 				log.Printf("[Search v3] collection %s inexistente no Typesense (code %d: %s): fora desta busca", coll, searchErr.Code, searchErr.Message)
 				absent = append(absent, searchErr)
 				results[coll] = &SearchResult{Hits: []ranking.Hit{}}
+				noAlternatives[coll] = true
 				continue
 			}
 			if _, filtersSubcategory := filters["sub_categoria"]; filtersSubcategory && isMissingSubcategoryField(searchErr.Message) {
@@ -325,6 +378,7 @@ func (t *TypesenseAdapter) MultiCollectionSearch(
 				// indexado por subcategoria, então a busca é vazia, como nas rotas de subcategoria.
 				log.Printf("[Search v3] campo sub_categoria ausente no schema de %s (schema v3 não aplicado?): respondendo lista vazia", coll)
 				results[coll] = &SearchResult{Hits: []ranking.Hit{}}
+				noAlternatives[coll] = true
 				continue
 			}
 			return nil, searchErr
@@ -338,7 +392,52 @@ func (t *TypesenseAdapter) MultiCollectionSearch(
 		return nil, absent[0]
 	}
 
+	for i, alt := range alts {
+		if noAlternatives[alt.collection] {
+			continue
+		}
+		item := &multiResult.Results[len(collections)+i]
+		if searchErr := multiSearchItemError(alt.collection, item); searchErr != nil {
+			// A alternativa só amplia a busca: a falha dela não derruba o que a principal achou.
+			log.Printf("[Search v3] busca alternativa %q em %s falhou (code %d: %s): ignorada", alt.query, alt.collection, searchErr.Code, searchErr.Message)
+			continue
+		}
+		mergeAlternativeHits(results[alt.collection], t.transformResult(&api.SearchResult{Found: item.Found, Hits: item.Hits}))
+	}
+
 	return results, nil
+}
+
+// mergeAlternativeHits acrescenta ao resultado principal os hits da alternativa que ele ainda
+// não tem. O total do resultado cresce com os serviços acrescentados, para nunca ficar abaixo do
+// que a página mostra.
+func mergeAlternativeHits(main, alternative *SearchResult) {
+	if main == nil || alternative == nil {
+		return
+	}
+
+	seen := make(map[string]bool, len(main.Hits)+len(alternative.Hits))
+	for _, hit := range main.Hits {
+		if id := hitID(hit); id != "" {
+			seen[id] = true
+		}
+	}
+
+	for _, hit := range alternative.Hits {
+		id := hitID(hit)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		main.Hits = append(main.Hits, hit)
+		main.TotalFound++
+	}
+}
+
+// hitID devolve o id do documento de um hit, ou "" se não tem.
+func hitID(hit ranking.Hit) string {
+	id, _ := hit.Document["id"].(string)
+	return id
 }
 
 // numTyposParam formata num_typos para o Typesense, que aceita de 0 (exato) a 2. É texto,
