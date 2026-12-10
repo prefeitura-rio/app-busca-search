@@ -23,6 +23,7 @@ import (
 type cacheFakeTypesense struct {
 	mu      sync.Mutex
 	filters []string
+	typos   []interface{} // num_typos de cada busca recebida (nil quando ausente)
 	server  *httptest.Server
 }
 
@@ -59,6 +60,7 @@ func newCacheFakeTypesense(t *testing.T) *cacheFakeTypesense {
 		for _, s := range body.Searches {
 			filterBy, _ := s["filter_by"].(string)
 			f.record(filterBy)
+			f.recordTypos(s["num_typos"])
 			results = append(results, fmt.Sprintf(`{"found":%d,"hits":[]}`, f.totalFor(filterBy)))
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -100,6 +102,12 @@ func (f *cacheFakeTypesense) record(filterBy string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.filters = append(f.filters, filterBy)
+}
+
+func (f *cacheFakeTypesense) recordTypos(numTypos interface{}) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.typos = append(f.typos, numTypos)
 }
 
 func (f *cacheFakeTypesense) calls() int {
