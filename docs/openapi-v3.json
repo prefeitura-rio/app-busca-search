@@ -2794,7 +2794,7 @@
     },
     "/api/v3/search": {
       "get": {
-        "description": "## Busca Unificada v3\n\nEndpoint principal de busca com suporte a múltiplos algoritmos e modos de resposta.\n\n### Tipos de Busca (parâmetro `type`)\n- **keyword**: Busca textual BM25 pura. Ideal para termos exatos e nomes de serviços.\n- **semantic**: Busca vetorial usando embeddings Gemini. Ideal para queries em linguagem natural.\n- **hybrid**: Combina keyword + semantic com peso configurável via `alpha`. Recomendado para uso geral.\n- **ai**: Busca inteligente com análise LLM da query, expansão automática e reranking. Maior latência.\n\n### Modos de Resposta (parâmetro `mode`)\n- **human** (padrão): Resposta completa com todos os metadados, scores detalhados e timing.\n- **agent**: Resposta compacta otimizada para chatbots/agentes IA. Inclui apenas campos essenciais e botões de ação.\n\n### Fórmula do Score Híbrido\n```\nhybrid_score = (alpha × text_score) + ((1 - alpha) × vector_score)\n```\n\n### Scores e threshold\n- `score.text`: relevância textual do Typesense relativa ao melhor resultado da página (1.0 é o melhor, em cada página; cai conforme o critério de ranking em que o resultado perde: termos casados, typos, posição do termo, peso do campo).\n- `score.final`: `hybrid × recency × popularity`, que ordena os resultados. A recência vai de 0.5 a 1.0 e a popularidade da categoria de 1.0 a 1.1.\n- `threshold` filtra pelo score do tipo de busca: `score.text` em keyword, `score.vector` em semantic e `score.hybrid` em hybrid e ai.\n\n### Comportamento por Modo\n| Parâmetro | mode=human | mode=agent |\n|-----------|------------|------------|\n| expand    | true       | false      |\n| recency   | true       | false      |\n| typos     | 2          | 1          |\n\n### Parâmetros opcionais vazios\nUm parâmetro opcional informado sem valor (`expand=`, `recency=`, `typos=`, `is_free=`, `digital=`) equivale a não informá-lo: vale o padrão do modo e nenhum filtro é aplicado.\n\n### Tipos de Resposta (200 OK)\nO formato da resposta varia conforme os parâmetros:\n\n1. **SearchResponse** (padrão): Quando `mode=human` e sem `fields`. Inclui scores detalhados, timing e metadados completos.\n2. **AgentSearchResponse**: Quando `mode=agent`. Formato compacto com apenas campos essenciais e botões de ação.\n3. **FilteredSearchResponse**: Quando `fields` é especificado. Inclui apenas os campos solicitados para reduzir payload.\n\nConsulte os schemas `v3.SearchResponse`, `v3.AgentSearchResponse` e `v3.FilteredSearchResponse` para detalhes.\n",
+        "description": "## Busca Unificada v3\n\nEndpoint principal de busca com suporte a múltiplos algoritmos e modos de resposta.\n\n### Tipos de Busca (parâmetro `type`)\n- **keyword**: Busca textual BM25 pura. Ideal para termos exatos e nomes de serviços.\n- **semantic**: Busca vetorial usando embeddings Gemini. Ideal para queries em linguagem natural.\n- **hybrid**: Combina keyword + semantic com peso configurável via `alpha`. Recomendado para uso geral.\n- **ai**: Busca inteligente com análise LLM da query, expansão automática e reranking. Maior latência.\n\n### Modos de Resposta (parâmetro `mode`)\n- **human** (padrão): Resposta completa com todos os metadados, scores detalhados e timing.\n- **agent**: Resposta compacta otimizada para chatbots/agentes IA. Inclui apenas campos essenciais e botões de ação.\n\n### Fórmula do Score Híbrido\n```\nhybrid_score = (alpha × text_score) + ((1 - alpha) × vector_score)\n```\n\n### Scores e threshold\n- `score.text`: relevância textual do Typesense relativa ao melhor resultado da página (1.0 é o melhor, em cada página; cai conforme o critério de ranking em que o resultado perde: termos casados, typos, posição do termo, peso do campo).\n- `score.final`: `hybrid × recency × popularity`, que ordena os resultados. A recência vai de 0.5 a 1.0 e a popularidade da categoria de 1.0 a 1.1.\n- `threshold` filtra pelo score do tipo de busca: `score.text` em keyword, `score.vector` em semantic e `score.hybrid` em hybrid e ai. Vale de 0 a 1; fora disso a busca responde 400.\n- Com `threshold`, os scores (`score.text`, `score.vector` e `score.hybrid`) são calculados sobre todos os resultados da busca (até 1000 por collection, os mais relevantes), não só sobre a página, e o filtro é aplicado antes de paginar: `pagination.total` e `total_pages` contam só os resultados que passaram, e a soma das páginas devolve exatamente esse total.\n\n### Comportamento por Modo\n| Parâmetro | mode=human | mode=agent |\n|-----------|------------|------------|\n| expand    | true       | false      |\n| recency   | true       | false      |\n| typos     | 2          | 1          |\n\n### Parâmetros opcionais vazios\nUm parâmetro opcional informado sem valor (`expand=`, `recency=`, `typos=`, `is_free=`, `digital=`) equivale a não informá-lo: vale o padrão do modo e nenhum filtro é aplicado.\n\n### Tipos de Resposta (200 OK)\nO formato da resposta varia conforme os parâmetros:\n\n1. **SearchResponse** (padrão): Quando `mode=human` e sem `fields`. Inclui scores detalhados, timing e metadados completos.\n2. **AgentSearchResponse**: Quando `mode=agent`. Formato compacto com apenas campos essenciais e botões de ação.\n3. **FilteredSearchResponse**: Quando `fields` é especificado. Inclui apenas os campos solicitados para reduzir payload.\n\nConsulte os schemas `v3.SearchResponse`, `v3.AgentSearchResponse` e `v3.FilteredSearchResponse` para detalhes.\n",
         "tags": [
           "search-v3"
         ],
@@ -2886,7 +2886,7 @@
           },
           {
             "example": 0.3,
-            "description": "Score mínimo para incluir resultado (0.0 a 1.0), sobre o score do tipo de busca: score.text em keyword, score.vector em semantic e score.hybrid em hybrid e ai. Resultados abaixo são filtrados.",
+            "description": "Score mínimo para incluir resultado (0.0 a 1.0), sobre o score do tipo de busca: score.text em keyword, score.vector em semantic e score.hybrid em hybrid e ai. Resultados abaixo são filtrados antes de paginar, e pagination.total conta só os que passaram. Fora de 0 a 1, responde 400.",
             "name": "threshold",
             "in": "query",
             "schema": {
@@ -2982,7 +2982,7 @@
             }
           },
           "400": {
-            "description": "Parâmetros inválidos, query vazia ou filtro não suportado (tempo_max e digital não têm campo indexado)",
+            "description": "Parâmetros inválidos, query vazia, threshold fora de 0 a 1 ou filtro não suportado (tempo_max e digital não têm campo indexado)",
             "content": {
               "application/json": {
                 "schema": {
@@ -4672,7 +4672,7 @@
             "example": 10
           },
           "total": {
-            "description": "Total de documentos encontrados",
+            "description": "Total de documentos encontrados (com threshold, só os que passaram nele)",
             "type": "integer",
             "example": 42
           },
@@ -4742,12 +4742,12 @@
             "example": 0.95
           },
           "text": {
-            "description": "Relevância textual do Typesense relativa ao melhor resultado da página (0.0 a 1.0): 1.0 é o melhor e a nota cai conforme o critério de ranking em que o resultado perde (termos, typos, posição do termo, peso do campo)",
+            "description": "Relevância textual do Typesense relativa ao melhor resultado da página, ou da busca inteira quando há threshold (0.0 a 1.0): 1.0 é o melhor e a nota cai conforme o critério de ranking em que o resultado perde (termos, typos, posição do termo, peso do campo)",
             "type": "number",
             "example": 0.72
           },
           "vector": {
-            "description": "Score de similaridade vetorial normalizado (0.0 a 1.0, onde 1.0 = mais similar)",
+            "description": "Score de similaridade vetorial normalizado (0.0 a 1.0, onde 1.0 = mais similar), entre os resultados da página ou, com threshold, da busca inteira",
             "type": "number",
             "example": 0.91
           }
