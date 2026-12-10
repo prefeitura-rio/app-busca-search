@@ -29,7 +29,8 @@ type SearchRequest struct {
 	// Peso do score textual (0-1). Alpha=1 é 100% texto, Alpha=0 é 100% vetor. Default: 0.5
 	Alpha float64 `form:"alpha" example:"0.5" minimum:"0" maximum:"1"`
 
-	// Score mínimo para incluir resultado (0-1). Resultados abaixo são filtrados.
+	// Score mínimo para incluir resultado (0-1). Resultados abaixo são filtrados antes de paginar:
+	// pagination.total e total_pages contam só os que passaram. Fora de 0 a 1, a busca responde 400.
 	Threshold float64 `form:"threshold" example:"0.3" minimum:"0" maximum:"1"`
 
 	// Expandir query com sinônimos. Default: true (human), false (agent)
@@ -147,6 +148,12 @@ func (r *SearchRequest) Validate() error {
 	// Default de alpha
 	if r.Alpha <= 0 || r.Alpha > 1 {
 		r.Alpha = 0.3
+	}
+
+	// O threshold é um score mínimo de 0 a 1. A comparação nega o intervalo válido para
+	// recusar também NaN, que não é menor nem maior que nada.
+	if !(r.Threshold >= 0 && r.Threshold <= 1) {
+		return ErrInvalidThreshold
 	}
 
 	// Recusa os filtros sem campo indexado depois de aplicar os padrões: a requisição sai

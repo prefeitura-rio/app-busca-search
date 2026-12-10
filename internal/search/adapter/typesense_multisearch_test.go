@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -289,5 +290,60 @@ func TestMultiCollectionSearch_NumTyposForaDaFaixaELimitado(t *testing.T) {
 		if len(got) != 1 || got[0]["num_typos"] != tt.want {
 			t.Errorf("NumTypos=%d: num_typos = %#v, esperado %q", tt.numTypos, got, tt.want)
 		}
+	}
+}
+
+// DEV-1134: o resultado diz se o Typesense tem hits depois da página pedida (found acima de
+// page*per_page) na busca principal ou em alguma alternativa; a busca com threshold, que lê
+// todos os candidatos, continua nas páginas seguintes enquanto isso for verdade.
+func TestMultiCollectionSearch_HasMoreDizSeHaPaginaSeguinte(t *testing.T) {
+	hit := `{"document":{"id":"x"}}`
+	search := func(t *testing.T, body string, alternatives []string, page, perPage int) map[string]*SearchResult {
+		t.Helper()
+		a := multiSearchWith(t, body)
+		results, err := a.MultiCollectionSearchWithAlternatives(context.Background(), []string{"a"}, "certidao", alternatives, nil, v3.DefaultHumanConfig(), v3.SearchTypeKeyword, page, perPage, nil)
+		if err != nil {
+			t.Fatalf("erro inesperado: %v", err)
+		}
+		return results
+	}
+
+	tests := []struct {
+		name    string
+		body    string
+		alts    []string
+		page    int
+		perPage int
+		want    bool
+	}{
+		{"found cabe na página", `{"results":[{"found":10,"hits":[` + hit + `]}]}`, nil, 1, 10, false},
+		{"found passa da página", `{"results":[{"found":11,"hits":[` + hit + `]}]}`, nil, 1, 10, true},
+		{"última página", `{"results":[{"found":21,"hits":[` + hit + `]}]}`, nil, 3, 10, false},
+		{"página do meio", `{"results":[{"found":21,"hits":[` + hit + `]}]}`, nil, 2, 10, true},
+		{"sem resultados", `{"results":[{"found":0,"hits":[]}]}`, nil, 1, 10, false},
+		{"found ausente", `{"results":[{"hits":[]}]}`, nil, 1, 10, false},
+		{"página enorme não estoura", `{"results":[{"found":5,"hits":[]}]}`, nil, math.MaxInt, 10, false},
+		{
+			"principal cabe, alternativa passa",
+			`{"results":[{"found":2,"hits":[` + hit + `]},{"found":30,"hits":[{"document":{"id":"y"}}]}]}`,
+			[]string{"registro"}, 1, 10, true,
+		},
+		{
+			"principal passa, alternativa cabe",
+			`{"results":[{"found":30,"hits":[` + hit + `]},{"found":2,"hits":[{"document":{"id":"y"}}]}]}`,
+			[]string{"registro"}, 1, 10, true,
+		},
+		{
+			"principal e alternativa cabem",
+			`{"results":[{"found":2,"hits":[` + hit + `]},{"found":3,"hits":[{"document":{"id":"y"}}]}]}`,
+			[]string{"registro"}, 1, 10, false,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := search(t, tt.body, tt.alts, tt.page, tt.perPage)["a"].HasMore; got != tt.want {
+				t.Errorf("HasMore = %v, esperado %v", got, tt.want)
+			}
+		})
 	}
 }

@@ -1,6 +1,8 @@
 package v3
 
 import (
+	"errors"
+	"math"
 	"net/url"
 	"reflect"
 	"sort"
@@ -53,4 +55,43 @@ func cloneValues(v url.Values) url.Values {
 		out[k] = append([]string(nil), vs...)
 	}
 	return out
+}
+
+// DEV-1134: o threshold é um score de 0 a 1. Fora do intervalo (e NaN, que não é menor nem
+// maior que nada) a requisição é recusada com ErrInvalidThreshold, em vez de virar uma busca
+// que filtra tudo, ou nada, sem aviso.
+func TestSearchRequestValidate_Threshold(t *testing.T) {
+	tests := []struct {
+		name      string
+		threshold float64
+		valid     bool
+	}{
+		{"ausente (zero)", 0, true},
+		{"meio do intervalo", 0.3, true},
+		{"limite superior", 1, true},
+		{"logo abaixo do limite superior", math.Nextafter(1, 0), true},
+		{"logo acima do limite superior", math.Nextafter(1, 2), false},
+		{"dois", 2, false},
+		{"muito acima", 1e9, false},
+		{"negativo", -0.1, false},
+		{"menos zero", math.Copysign(0, -1), true},
+		{"NaN", math.NaN(), false},
+		{"infinito", math.Inf(1), false},
+		{"menos infinito", math.Inf(-1), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := &SearchRequest{Query: "iptu", Type: SearchTypeKeyword, Threshold: tt.threshold}
+			err := req.Validate()
+			if tt.valid {
+				if err != nil {
+					t.Errorf("Validate com threshold %v = %v, esperado nil", tt.threshold, err)
+				}
+				return
+			}
+			if !errors.Is(err, ErrInvalidThreshold) {
+				t.Errorf("Validate com threshold %v = %v, esperado ErrInvalidThreshold", tt.threshold, err)
+			}
+		})
+	}
 }

@@ -62,7 +62,7 @@ type Document struct {
 type ScoreInfo struct {
 	// Score final combinado usado para ordenação (0.0 a 1.0)
 	Final float64 `json:"final" example:"0.87"`
-	// Relevância textual do Typesense relativa ao melhor resultado da página (0.0 a 1.0): 1.0 é o melhor e a nota cai conforme o critério de ranking em que o resultado perde (termos, typos, posição do termo, peso do campo)
+	// Relevância textual do Typesense relativa ao melhor resultado da página, ou da busca inteira quando há threshold (0.0 a 1.0): 1.0 é o melhor e a nota cai conforme o critério de ranking em que o resultado perde (termos, typos, posição do termo, peso do campo)
 	Text float64 `json:"text,omitempty" example:"0.72"`
 	// Score de similaridade vetorial normalizado (0.0 a 1.0, onde 1.0 = mais similar)
 	Vector float64 `json:"vector,omitempty" example:"0.91"`
@@ -81,7 +81,7 @@ type Pagination struct {
 	Page int `json:"page" example:"1"`
 	// Número de resultados por página
 	PerPage int `json:"per_page" example:"10"`
-	// Total de documentos encontrados
+	// Total de documentos encontrados (com threshold, só os que passaram nele)
 	Total int `json:"total" example:"42"`
 	// Total de páginas disponíveis
 	TotalPages int `json:"total_pages" example:"5"`
