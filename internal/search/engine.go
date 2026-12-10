@@ -16,6 +16,16 @@ import (
 	"github.com/prefeitura-rio/app-busca-search/internal/search/synonyms"
 )
 
+const (
+	// candidatesPerPage é o tamanho da página com que a busca com threshold lê o Typesense: o
+	// máximo de hits por página dele (--max-per-page, 250 por padrão).
+	candidatesPerPage = 250
+	// maxCandidatePages limita as páginas lidas por collection na busca com threshold: no máximo
+	// maxCandidatePages * candidatesPerPage (1000) hits candidatos por collection, os mais
+	// relevantes na ordem do Typesense.
+	maxCandidatePages = 4
+)
+
 // Engine é o motor de busca v3
 type Engine struct {
 	typesense         *adapter.TypesenseAdapter
@@ -200,18 +210,31 @@ func (e *Engine) Search(ctx context.Context, req *v3.SearchRequest) (*v3.SearchR
 	allDocs := make([]v3.Document, 0)
 	totalFound := 0
 
-	results, err := e.typesense.MultiCollectionSearchWithAlternatives(
-		ctx,
-		collections,
-		expanded.QueryString,
-		expanded.Alternatives,
-		embedding,
-		config,
-		req.Type,
-		req.Page,
-		req.PerPage,
-		filters,
-	)
+	// O threshold filtra pelo score, que só existe depois da busca: com ele, a página do cliente
+	// sai do conjunto já filtrado, e não da página do Typesense (que o filtro esvaziaria ou
+	// deixaria incompleta, com um total que não descreve o que o cliente recebe). A busca lê
+	// então todos os candidatos, filtra e pagina aqui. Sem threshold, a paginação e o total
+	// são os do Typesense.
+	paginateAfterFilter := config.MinScore > 0
+
+	var results map[string]*adapter.SearchResult
+	var err error
+	if paginateAfterFilter {
+		results, err = e.searchAllCandidates(ctx, collections, expanded, embedding, config, req.Type, filters)
+	} else {
+		results, err = e.typesense.MultiCollectionSearchWithAlternatives(
+			ctx,
+			collections,
+			expanded.QueryString,
+			expanded.Alternatives,
+			embedding,
+			config,
+			req.Type,
+			req.Page,
+			req.PerPage,
+			filters,
+		)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrTypesenseFailed, err)
 	}
@@ -277,13 +300,20 @@ func (e *Engine) Search(ctx context.Context, req *v3.SearchRequest) (*v3.SearchR
 		}
 	}
 
+	// 9. Pagina o conjunto filtrado: o total e as páginas descrevem o que o cliente recebe
+	pagination := v3.NewPagination(req.Page, req.PerPage, totalFound)
+	if paginateAfterFilter {
+		pagination = v3.NewPagination(req.Page, req.PerPage, len(allDocs))
+		allDocs = pageOfDocuments(allDocs, req.Page, req.PerPage)
+	}
+
 	timing.RankingMs = float64(time.Since(rankStart).Microseconds()) / 1000
 	timing.TotalMs = float64(time.Since(startTime).Microseconds()) / 1000
 
 	// Monta resposta
 	response := &v3.SearchResponse{
 		Results:    allDocs,
-		Pagination: v3.NewPagination(req.Page, req.PerPage, totalFound),
+		Pagination: pagination,
 		Query: v3.QueryMeta{
 			Original:   req.Query,
 			Normalized: expanded.Normalized,
@@ -299,6 +329,88 @@ func (e *Engine) Search(ctx context.Context, req *v3.SearchRequest) (*v3.SearchR
 	}
 
 	return response, nil
+}
+
+// searchAllCandidates lê do Typesense todos os hits candidatos da busca, página a página
+// (candidatesPerPage por página, até maxCandidatePages), em vez da única página que o cliente
+// pediu. Os hits de uma collection são acumulados na ordem do Typesense, sem repetir o
+// mesmo serviço entre páginas. Se o teto corta candidatos, o log registra: o total da busca
+// com threshold passa a contar só os candidatos lidos.
+func (e *Engine) searchAllCandidates(
+	ctx context.Context,
+	collections []string,
+	expanded *query.ExpandedQuery,
+	embedding []float32,
+	config *v3.SearchConfig,
+	searchType v3.SearchType,
+	filters map[string]interface{},
+) (map[string]*adapter.SearchResult, error) {
+	candidates := make(map[string]*adapter.SearchResult, len(collections))
+	seen := make(map[string]map[string]bool, len(collections))
+
+	for page := 1; ; page++ {
+		results, err := e.typesense.MultiCollectionSearchWithAlternatives(
+			ctx,
+			collections,
+			expanded.QueryString,
+			expanded.Alternatives,
+			embedding,
+			config,
+			searchType,
+			page,
+			candidatesPerPage,
+			filters,
+		)
+		if err != nil {
+			return nil, err
+		}
+
+		hasMore, added := false, false
+		for name, result := range results {
+			if result == nil {
+				continue
+			}
+			accumulated := candidates[name]
+			if accumulated == nil {
+				accumulated = &adapter.SearchResult{Hits: make([]ranking.Hit, 0, len(result.Hits))}
+				candidates[name] = accumulated
+				seen[name] = make(map[string]bool)
+			}
+			for _, hit := range result.Hits {
+				if id := getString(hit.Document, "id"); id != "" {
+					if seen[name][id] {
+						continue
+					}
+					seen[name][id] = true
+				}
+				accumulated.Hits = append(accumulated.Hits, hit)
+				added = true
+			}
+			accumulated.TotalFound = len(accumulated.Hits)
+			hasMore = hasMore || result.HasMore
+		}
+
+		// Uma página sem hit novo encerra a leitura, ainda que o found do Typesense diga que
+		// há mais (o found de uma busca vetorial passa do que as páginas devolvem).
+		if !hasMore || !added {
+			return candidates, nil
+		}
+		if page >= maxCandidatePages {
+			log.Printf("[SearchV3] busca com threshold lê só os %d primeiros hits de cada collection; há mais no Typesense", maxCandidatePages*candidatesPerPage)
+			return candidates, nil
+		}
+	}
+}
+
+// pageOfDocuments devolve os documentos da página (começa em 1) de tamanho perPage, ou a lista
+// vazia (nunca nula) se a página passa do fim.
+func pageOfDocuments(docs []v3.Document, page, perPage int) []v3.Document {
+	if page < 1 || perPage < 1 || page-1 >= (len(docs)+perPage-1)/perPage {
+		return []v3.Document{}
+	}
+	start := (page - 1) * perPage
+	end := min(start+perPage, len(docs))
+	return docs[start:end]
 }
 
 // resolveCollections determina quais collections buscar

@@ -41,6 +41,10 @@ func NewTypesenseAdapter(client *typesense.Client, baseURL, apiKey string) *Type
 type SearchResult struct {
 	Hits       []ranking.Hit
 	TotalFound int
+	// HasMore diz que o Typesense tem hits depois da página pedida, na busca principal ou em
+	// alguma alternativa (found maior que page*per_page): quem precisa de todos os hits
+	// continua na página seguinte.
+	HasMore bool
 }
 
 // SearchError é a falha de uma busca individual de um multi_search. O Typesense responde
@@ -384,6 +388,7 @@ func (t *TypesenseAdapter) MultiCollectionSearchWithAlternatives(
 			return nil, searchErr
 		}
 		results[coll] = t.transformResult(&api.SearchResult{Found: item.Found, Hits: item.Hits})
+		results[coll].HasMore = hasMorePages(item.Found, page, perPage)
 	}
 
 	// Nenhuma collection existe: não há serviço a dizer que não atende à busca, então é erro,
@@ -402,19 +407,28 @@ func (t *TypesenseAdapter) MultiCollectionSearchWithAlternatives(
 			log.Printf("[Search v3] busca alternativa %q em %s falhou (code %d: %s): ignorada", alt.query, alt.collection, searchErr.Code, searchErr.Message)
 			continue
 		}
-		mergeAlternativeHits(results[alt.collection], t.transformResult(&api.SearchResult{Found: item.Found, Hits: item.Hits}))
+		alternative := t.transformResult(&api.SearchResult{Found: item.Found, Hits: item.Hits})
+		alternative.HasMore = hasMorePages(item.Found, page, perPage)
+		mergeAlternativeHits(results[alt.collection], alternative)
 	}
 
 	return results, nil
 }
 
+// hasMorePages diz se o found de uma busca passa do que as páginas até a atual cobrem
+// (found > page*perPage, escrito sem a multiplicação, que estoura com uma página enorme).
+func hasMorePages(found *int, page, perPage int) bool {
+	return found != nil && *found > 0 && perPage > 0 && (*found-1)/perPage >= page
+}
+
 // mergeAlternativeHits acrescenta ao resultado principal os hits da alternativa que ele ainda
 // não tem. O total do resultado cresce com os serviços acrescentados, para nunca ficar abaixo do
-// que a página mostra.
+// que a página mostra. Há mais páginas se a principal ou a alternativa têm.
 func mergeAlternativeHits(main, alternative *SearchResult) {
 	if main == nil || alternative == nil {
 		return
 	}
+	main.HasMore = main.HasMore || alternative.HasMore
 
 	seen := make(map[string]bool, len(main.Hits)+len(alternative.Hits))
 	for _, hit := range main.Hits {

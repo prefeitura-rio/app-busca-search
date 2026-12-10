@@ -68,7 +68,8 @@ func (searchV3QueryBinding) Bind(req *http.Request, obj any) error {
 // @Description ### Scores e threshold
 // @Description - `score.text`: relevância textual do Typesense relativa ao melhor resultado da página (1.0 é o melhor, em cada página; cai conforme o critério de ranking em que o resultado perde: termos casados, typos, posição do termo, peso do campo).
 // @Description - `score.final`: `hybrid × recency × popularity`, que ordena os resultados. A recência vai de 0.5 a 1.0 e a popularidade da categoria de 1.0 a 1.1.
-// @Description - `threshold` filtra pelo score do tipo de busca: `score.text` em keyword, `score.vector` em semantic e `score.hybrid` em hybrid e ai.
+// @Description - `threshold` filtra pelo score do tipo de busca: `score.text` em keyword, `score.vector` em semantic e `score.hybrid` em hybrid e ai. Vale de 0 a 1; fora disso a busca responde 400.
+// @Description - Com `threshold`, os scores (`score.text`, `score.vector` e `score.hybrid`) são calculados sobre todos os resultados da busca (até 1000 por collection, os mais relevantes), não só sobre a página, e o filtro é aplicado antes de paginar: `pagination.total` e `total_pages` contam só os resultados que passaram, e a soma das páginas devolve exatamente esse total.
 // @Description
 // @Description ### Comportamento por Modo
 // @Description | Parâmetro | mode=human | mode=agent |
@@ -99,7 +100,7 @@ func (searchV3QueryBinding) Bind(req *http.Request, obj any) error {
 // @Param collections query string false "Collections para buscar (comma-separated). Se vazio, busca em todas." example("prefrio_services_base,1746")
 // @Param mode query string false "Modo de resposta. 'agent' retorna formato compacto para chatbots." Enums(human, agent) default(human) example("human")
 // @Param alpha query number false "Peso do score textual vs vetorial (0.0 a 1.0). Alpha=1.0 é 100% texto, Alpha=0.0 é 100% vetor." default(0.5) minimum(0) maximum(1) example(0.5)
-// @Param threshold query number false "Score mínimo para incluir resultado (0.0 a 1.0), sobre o score do tipo de busca: score.text em keyword, score.vector em semantic e score.hybrid em hybrid e ai. Resultados abaixo são filtrados." minimum(0) maximum(1) example(0.3)
+// @Param threshold query number false "Score mínimo para incluir resultado (0.0 a 1.0), sobre o score do tipo de busca: score.text em keyword, score.vector em semantic e score.hybrid em hybrid e ai. Resultados abaixo são filtrados antes de paginar, e pagination.total conta só os que passaram. Fora de 0 a 1, responde 400." minimum(0) maximum(1) example(0.3)
 // @Param expand query bool false "Expandir query com sinônimos. Default: true para human, false para agent." example(true)
 // @Param recency query bool false "Aplicar boost de recência (documentos recentes pontuam mais). Default: true para human, false para agent." example(true)
 // @Param typos query int false "Tolerância a erros de digitação (0=exato, 1=pouco tolerante, 2=muito tolerante). Default: 2 para human, 1 para agent." minimum(0) maximum(2) example(2)
@@ -111,7 +112,7 @@ func (searchV3QueryBinding) Bind(req *http.Request, obj any) error {
 // @Success 200 {object} v3.SearchResponse "Resposta completa (mode=human, sem fields)"
 // @Success 200 {object} v3.AgentSearchResponse "Resposta compacta para agentes (mode=agent)"
 // @Success 200 {object} v3.FilteredSearchResponse "Resposta com campos filtrados (quando fields é especificado)"
-// @Failure 400 {object} map[string]string "Parâmetros inválidos, query vazia ou filtro não suportado (tempo_max e digital não têm campo indexado)"
+// @Failure 400 {object} map[string]string "Parâmetros inválidos, query vazia, threshold fora de 0 a 1 ou filtro não suportado (tempo_max e digital não têm campo indexado)"
 // @Failure 500 {object} map[string]string "Erro interno do servidor"
 // @Failure 503 {object} map[string]string "Busca semântica indisponível: o serviço de embedding do Gemini não respondeu (só type=semantic; hybrid e ai caem para keyword)"
 // @Router /api/v3/search [get]
@@ -139,7 +140,7 @@ func (h *SearchHandlerV3) Search(c *gin.Context) {
 	if err != nil {
 		status := http.StatusInternalServerError
 		switch {
-		case errors.Is(err, v3.ErrQueryRequired), errors.Is(err, v3.ErrInvalidSearchType), errors.Is(err, v3.ErrFilterNotSupported):
+		case errors.Is(err, v3.ErrQueryRequired), errors.Is(err, v3.ErrInvalidSearchType), errors.Is(err, v3.ErrInvalidThreshold), errors.Is(err, v3.ErrFilterNotSupported):
 			status = http.StatusBadRequest
 		case errors.Is(err, search.ErrTypesenseFailed):
 			// Rota pública: o detalhe do erro do Typesense fica só no log interno
