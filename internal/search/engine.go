@@ -95,7 +95,9 @@ func (e *Engine) Search(ctx context.Context, req *v3.SearchRequest) (*v3.SearchR
 	parsed := e.parser.Parse(req.Query)
 	timing.ParsingMs = float64(time.Since(parseStart).Microseconds()) / 1000
 
-	// 2. Expande query (se habilitado)
+	// 2. Expande query (se habilitado). A expansão só amplia: QueryString é a query do cidadão,
+	// a mesma com ou sem expansão (busca principal, embedding e boost de título), e os sinônimos
+	// vão em Alternatives, buscas a somar ao resultado.
 	var expanded *query.ExpandedQuery
 	if config.EnableExpansion {
 		expanded = e.expander.ExpandSimple(parsed)
@@ -194,10 +196,11 @@ func (e *Engine) Search(ctx context.Context, req *v3.SearchRequest) (*v3.SearchR
 	allDocs := make([]v3.Document, 0)
 	totalFound := 0
 
-	results, err := e.typesense.MultiCollectionSearch(
+	results, err := e.typesense.MultiCollectionSearchWithAlternatives(
 		ctx,
 		collections,
 		expanded.QueryString,
+		expanded.Alternatives,
 		embedding,
 		config,
 		req.Type,
@@ -226,7 +229,7 @@ func (e *Engine) Search(ctx context.Context, req *v3.SearchRequest) (*v3.SearchR
 		scorer := ranking.NewScorerWithPopularity(config, e.popularity)
 		scorer.PrepareNormalization(result.Hits)
 
-		// Transforma hits em documentos (usa query para boost de título)
+		// Transforma hits em documentos (o boost de título usa a query do cidadão, não os sinônimos)
 		for _, hit := range result.Hits {
 			score := scorer.CalculateWithQuery(hit, req.Type, expanded.QueryString)
 			
