@@ -62,7 +62,7 @@ type Document struct {
 type ScoreInfo struct {
 	// Score final combinado usado para ordenação (0.0 a 1.0)
 	Final float64 `json:"final" example:"0.87"`
-	// Relevância textual do Typesense relativa ao melhor resultado da busca (0.0 a 1.0): 1.0 é o melhor e a nota cai conforme o critério de ranking em que o resultado perde (termos, typos, posição do termo, peso do campo)
+	// Relevância textual do Typesense relativa ao melhor resultado da página (0.0 a 1.0): 1.0 é o melhor e a nota cai conforme o critério de ranking em que o resultado perde (termos, typos, posição do termo, peso do campo)
 	Text float64 `json:"text,omitempty" example:"0.72"`
 	// Score de similaridade vetorial normalizado (0.0 a 1.0, onde 1.0 = mais similar)
 	Vector float64 `json:"vector,omitempty" example:"0.91"`

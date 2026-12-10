@@ -62,7 +62,7 @@ func (searchV3QueryBinding) Bind(req *http.Request, obj any) error {
 // @Description ```
 // @Description
 // @Description ### Scores e threshold
-// @Description - `score.text`: relevância textual do Typesense relativa ao melhor resultado da busca (1.0 é o melhor; cai conforme o critério de ranking em que o resultado perde: termos casados, typos, posição do termo, peso do campo).
+// @Description - `score.text`: relevância textual do Typesense relativa ao melhor resultado da página (1.0 é o melhor, em cada página; cai conforme o critério de ranking em que o resultado perde: termos casados, typos, posição do termo, peso do campo).
 // @Description - `score.final`: `hybrid × recency × popularity`, que ordena os resultados. A recência vai de 0.5 a 1.0 e a popularidade da categoria de 1.0 a 1.1.
 // @Description - `threshold` filtra pelo score do tipo de busca: `score.text` em keyword, `score.vector` em semantic e `score.hybrid` em hybrid e ai.
 // @Description
