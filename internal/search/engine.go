@@ -3,6 +3,7 @@ package search
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -213,8 +214,25 @@ func (e *Engine) Search(ctx context.Context, req *v3.SearchRequest) (*v3.SearchR
 
 	// 5. Processa resultados de cada collection
 	rankStart := time.Now()
-	
-	for collName, result := range results {
+
+	// Collections em ordem fixa: documentos empatados ficam na mesma ordem a cada busca
+	resultNames := make([]string, 0, len(results))
+	for collName := range results {
+		resultNames = append(resultNames, collName)
+	}
+	sort.Strings(resultNames)
+
+	// O text_match tem a mesma escala em todas as collections: o score textual é relativo ao
+	// melhor hit da busca inteira, não ao de cada collection
+	var bestTextMatch int64
+	for _, result := range results {
+		if result != nil {
+			bestTextMatch = max(bestTextMatch, ranking.BestTextMatch(result.Hits))
+		}
+	}
+
+	for _, collName := range resultNames {
+		result := results[collName]
 		if result == nil {
 			continue
 		}
@@ -222,9 +240,10 @@ func (e *Engine) Search(ctx context.Context, req *v3.SearchRequest) (*v3.SearchR
 		totalFound += result.TotalFound
 		collConfig := e.collectionConfigs[collName]
 
-		// Prepara normalização para scores vetoriais
+		// Prepara normalização para scores vetoriais e textuais
 		scorer := ranking.NewScorerWithPopularity(config, e.popularity)
 		scorer.PrepareNormalization(result.Hits)
+		scorer.SetTextReference(bestTextMatch)
 
 		// Transforma hits em documentos (usa query para boost de título)
 		for _, hit := range result.Hits {
