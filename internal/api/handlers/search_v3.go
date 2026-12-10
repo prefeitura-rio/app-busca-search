@@ -66,10 +66,10 @@ func (searchV3QueryBinding) Bind(req *http.Request, obj any) error {
 // @Description ```
 // @Description
 // @Description ### Scores e threshold
-// @Description - `score.text`: relevância textual do Typesense relativa ao melhor resultado da página (1.0 é o melhor, em cada página; cai conforme o critério de ranking em que o resultado perde: termos casados, typos, posição do termo, peso do campo). Com `threshold`, é relativa ao melhor resultado da busca inteira.
+// @Description - `score.text`: relevância textual do Typesense relativa ao melhor resultado da página (1.0 é o melhor, em cada página; cai conforme o critério de ranking em que o resultado perde: termos casados, typos, posição do termo, peso do campo).
 // @Description - `score.final`: `hybrid × recency × popularity`, que ordena os resultados. A recência vai de 0.5 a 1.0 e a popularidade da categoria de 1.0 a 1.1.
 // @Description - `threshold` filtra pelo score do tipo de busca: `score.text` em keyword, `score.vector` em semantic e `score.hybrid` em hybrid e ai. Vale de 0 a 1; fora disso a busca responde 400.
-// @Description - Com `threshold`, o filtro é aplicado a todos os resultados da busca (até 1000 por collection, os mais relevantes) antes de paginar: `pagination.total` e `total_pages` contam só os resultados que passaram, e a soma das páginas devolve exatamente esse total.
+// @Description - Com `threshold`, os scores (`score.text`, `score.vector` e `score.hybrid`) são calculados sobre todos os resultados da busca (até 1000 por collection, os mais relevantes), não só sobre a página, e o filtro é aplicado antes de paginar: `pagination.total` e `total_pages` contam só os resultados que passaram, e a soma das páginas devolve exatamente esse total.
 // @Description
 // @Description ### Comportamento por Modo
 // @Description | Parâmetro | mode=human | mode=agent |

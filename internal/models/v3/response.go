@@ -64,7 +64,7 @@ type ScoreInfo struct {
 	Final float64 `json:"final" example:"0.87"`
 	// Relevância textual do Typesense relativa ao melhor resultado da página, ou da busca inteira quando há threshold (0.0 a 1.0): 1.0 é o melhor e a nota cai conforme o critério de ranking em que o resultado perde (termos, typos, posição do termo, peso do campo)
 	Text float64 `json:"text,omitempty" example:"0.72"`
-	// Score de similaridade vetorial normalizado (0.0 a 1.0, onde 1.0 = mais similar)
+	// Score de similaridade vetorial normalizado (0.0 a 1.0, onde 1.0 = mais similar), entre os resultados da página ou, com threshold, da busca inteira
 	Vector float64 `json:"vector,omitempty" example:"0.91"`
 	// Score híbrido combinando texto e vetor: (alpha * text) + ((1-alpha) * vector)
 	Hybrid float64 `json:"hybrid,omitempty" example:"0.85"`
