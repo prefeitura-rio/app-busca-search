@@ -114,9 +114,10 @@ Response with Sorted Results
 ## Important Implementation Details
 
 ### Embedding Generation
-- Uses Google Gemini `text-embedding-004` model
-- Generates 768-dimensional float32 vectors
-- Falls back to text-only search if Gemini unavailable
+- Uses Google Gemini `gemini-embedding-001` model (default of `GEMINI_EMBEDDING_MODEL`); `text-embedding-004` was shut down by Google on 2026-01-14
+- Generates 768-dimensional float32 vectors; changing the embedding model requires re-indexing the stored embeddings (`just reindex-embeddings`), since vectors from different models are not comparable
+- Query analysis/rerank (v3 `type=ai`) uses `GEMINI_CHAT_MODEL` (default `gemini-3.5-flash-lite`); never default to a preview model (`gemini-3-pro-preview` was shut down on 2026-03-09)
+- Falls back to text-only search if Gemini unavailable (v3 `type=hybrid` and `type=ai`); v3 `type=semantic` answers 503 with a fixed message (the Gemini error stays in the log)
 - Embeddings stored in Typesense with `embedding` field (excluded from responses)
 
 ### Multi-Collection Search Pattern
@@ -159,7 +160,8 @@ SERVER_PORT=8080
 
 # Google Gemini
 GEMINI_API_KEY=your-gemini-key
-GEMINI_EMBEDDING_MODEL=text-embedding-004
+GEMINI_EMBEDDING_MODEL=gemini-embedding-001
+GEMINI_CHAT_MODEL=gemini-3.5-flash-lite
 
 # Relevance Data (CSV files in data/)
 RELEVANCIA_ARQUIVO_1746=data/volumetria_1746.csv

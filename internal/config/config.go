@@ -10,8 +10,8 @@
 //
 // ## Gemini
 //   - GEMINI_API_KEY: Chave da API Google Gemini
-//   - GEMINI_EMBEDDING_MODEL: Modelo para embeddings (default: text-embedding-004)
-//   - GEMINI_CHAT_MODEL: Modelo para chat/análise (default: gemini-2.0-flash)
+//   - GEMINI_EMBEDDING_MODEL: Modelo para embeddings (default: gemini-embedding-001)
+//   - GEMINI_CHAT_MODEL: Modelo para chat/análise (default: gemini-3.5-flash-lite)
 //
 // ## Search v3
 //   - SEARCH_V3_DEFAULT_ALPHA: Peso texto vs vetor para hybrid (default: 0.3)
@@ -71,6 +71,20 @@ func (c *CollectionConfig) GetSearchWeights() string {
 	}
 	return "3,1"
 }
+
+// Modelos Gemini padrão, estáveis (GA), usados quando GEMINI_EMBEDDING_MODEL e GEMINI_CHAT_MODEL
+// não estão definidas. O Google desliga modelos (text-embedding-004 em 14/01/2026,
+// gemini-3-pro-preview em 09/03/2026, gemini-2.0-flash em 01/06/2026): nunca fixe aqui um modelo
+// preview, e confira https://ai.google.dev/gemini-api/docs/deprecations ao trocar.
+//
+// O embedding é 768-dimensional (schema de prefrio_services_base, campo embedding, criado para o
+// gemini-embedding-001): o modelo da consulta tem de ser o que gerou os vetores gravados, então
+// trocá-lo exige reindexar os embeddings (just reindex-embeddings), porque vetores de modelos
+// diferentes não são comparáveis.
+const (
+	DefaultGeminiEmbeddingModel = "gemini-embedding-001"
+	DefaultGeminiChatModel      = "gemini-3.5-flash-lite"
+)
 
 type Config struct {
 	TypesenseHost     string
@@ -158,8 +172,8 @@ func LoadConfig() *Config {
 
 		// Gemini configuration
 		GeminiAPIKey:         getEnv("GEMINI_API_KEY", ""),
-		GeminiEmbeddingModel: getEnv("GEMINI_EMBEDDING_MODEL", "text-embedding-004"),
-		GeminiChatModel:      getEnv("GEMINI_CHAT_MODEL", "gemini-3-pro-preview"),
+		GeminiEmbeddingModel: getEnv("GEMINI_EMBEDDING_MODEL", DefaultGeminiEmbeddingModel),
+		GeminiChatModel:      getEnv("GEMINI_CHAT_MODEL", DefaultGeminiChatModel),
 
 		// Tracing configuration
 		TracingEnabled:  getEnv("TRACING_ENABLED", "false") == "true",

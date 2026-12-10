@@ -12,6 +12,10 @@ import (
 	"github.com/prefeitura-rio/app-busca-search/internal/search"
 )
 
+// errSemanticUnavailable é a mensagem pública do 503 da busca semântica (type=semantic) quando o
+// serviço de embedding do Gemini não responde.
+const errSemanticUnavailable = "Busca semântica temporariamente indisponível. Tente novamente mais tarde ou use type=keyword ou type=hybrid."
+
 // SearchHandlerV3 gerencia endpoints de busca v3
 type SearchHandlerV3 struct {
 	engine *search.Engine
@@ -109,6 +113,7 @@ func (searchV3QueryBinding) Bind(req *http.Request, obj any) error {
 // @Success 200 {object} v3.FilteredSearchResponse "Resposta com campos filtrados (quando fields é especificado)"
 // @Failure 400 {object} map[string]string "Parâmetros inválidos, query vazia ou filtro não suportado (tempo_max e digital não têm campo indexado)"
 // @Failure 500 {object} map[string]string "Erro interno do servidor"
+// @Failure 503 {object} map[string]string "Busca semântica indisponível: o serviço de embedding do Gemini não respondeu (só type=semantic; hybrid e ai caem para keyword)"
 // @Router /api/v3/search [get]
 func (h *SearchHandlerV3) Search(c *gin.Context) {
 	var req v3.SearchRequest
@@ -140,6 +145,13 @@ func (h *SearchHandlerV3) Search(c *gin.Context) {
 			// Rota pública: o detalhe do erro do Typesense fica só no log interno
 			log.Printf("[SearchV3] erro ao executar busca v3 %s: %v", req.Type, err)
 			c.JSON(status, gin.H{"error": "Erro ao executar busca"})
+			return
+		case errors.Is(err, search.ErrEmbeddingService):
+			// Só a busca semântica chega aqui (hybrid e ai caem para keyword): o Gemini está
+			// fora, sem cota ou com o modelo descontinuado. Rota pública: o texto da resposta
+			// do Gemini (modelo, versão da API, chave) fica só no log interno.
+			log.Printf("[SearchV3] busca semântica indisponível (%s): %v", req.Type, err)
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": errSemanticUnavailable})
 			return
 		}
 		c.JSON(status, gin.H{"error": err.Error()})
